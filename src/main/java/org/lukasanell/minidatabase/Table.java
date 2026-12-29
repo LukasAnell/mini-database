@@ -1,7 +1,10 @@
 package org.lukasanell.minidatabase;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Represents a table: a title for the table, a list of columns, and a list of rows
@@ -36,6 +39,11 @@ public class Table {
     private String name;
     private List<Column> columns;
     private List<Row> rows = new ArrayList<>();
+
+    // at most one index per column; the type map is the source of truth for which columns are indexed
+    private Map<String, IndexType> indexTypes = new LinkedHashMap<>();
+    private Map<String, HashIndex> hashIndexes = new LinkedHashMap<>();
+    private Map<String, TreeIndex> treeIndexes = new LinkedHashMap<>();
 
     /**
      * Create a Table with the given name and columns
@@ -95,7 +103,103 @@ public class Table {
             }
         }
 
+        // keep indexes in sync; done before rows.add so a failing index insert leaves the row out
+        for (Map.Entry<String, IndexType> entry : indexTypes.entrySet()) {
+            Object key = row.getValue(columnIndexOf(entry.getKey()));
+
+            if (entry.getValue() == IndexType.HASH) {
+                hashIndexes.get(entry.getKey()).insert(key, row);
+            } else {
+                treeIndexes.get(entry.getKey()).insert(key, row);
+            }
+        }
+
         rows.add(row);
+    }
+
+    /**
+     * Create an index on a column, built from the Table's current rows.
+     * The Table keeps the index in sync when rows are added or replaced. A column has at most one index,
+     * so creating a second index on the same column replaces the first.
+     *
+     * @param columnName The name of the column to index
+     * @param type The kind of index to build
+     * @throws IllegalArgumentException if the Table has no column with that name
+     */
+    public void createIndex(String columnName, IndexType type) {
+        columnIndexOf(columnName); // validates the column exists
+
+        dropIndex(columnName);
+        indexTypes.put(columnName, type);
+        buildIndex(columnName, type);
+    }
+
+    /**
+     * Remove the index on a column, if there is one.
+     *
+     * @param columnName The name of the column whose index should be removed
+     */
+    public void dropIndex(String columnName) {
+        indexTypes.remove(columnName);
+        hashIndexes.remove(columnName);
+        treeIndexes.remove(columnName);
+    }
+
+    /**
+     * Get the HashIndex on a column.
+     *
+     * @param columnName The name of the indexed column
+     * @return the HashIndex, or null if that column has no HASH index
+     */
+    public HashIndex getHashIndex(String columnName) {
+        return hashIndexes.get(columnName);
+    }
+
+    /**
+     * Get the TreeIndex on a column.
+     *
+     * @param columnName The name of the indexed column
+     * @return the TreeIndex, or null if that column has no TREE index
+     */
+    public TreeIndex getTreeIndex(String columnName) {
+        return treeIndexes.get(columnName);
+    }
+
+    /**
+     * Get which columns are indexed and with what kind of index (column name to index type, in creation order).
+     *
+     * @return a read-only view of the Table's index definitions
+     */
+    public Map<String, IndexType> getIndexDefinitions() {
+        return Collections.unmodifiableMap(indexTypes);
+    }
+
+    /**
+     * Rebuild every index from the Table's current rows.
+     * Call this after changing rows through the list returned by getRows(), which the Table can't see.
+     */
+    public void rebuildIndexes() {
+        for (Map.Entry<String, IndexType> entry : indexTypes.entrySet()) {
+            buildIndex(entry.getKey(), entry.getValue());
+        }
+    }
+
+    private void buildIndex(String columnName, IndexType type) {
+        if (type == IndexType.HASH) {
+            hashIndexes.put(columnName, new HashIndex(columnName, this));
+        } else {
+            treeIndexes.put(columnName, new TreeIndex(columnName, this));
+        }
+    }
+
+    private int columnIndexOf(String columnName) {
+        for (int i = 0; i < columns.size(); i++) {
+            if (columns.get(i).getName().equals(columnName)) {
+                return i;
+            }
+        }
+
+        throw new IllegalArgumentException("No such column: " + columnName);
     }
 
     /**
@@ -114,6 +218,7 @@ public class Table {
      */
     public void setRows(List<Row> rows) {
         this.rows = new ArrayList<>(rows);
+        rebuildIndexes();
     }
 
     /**

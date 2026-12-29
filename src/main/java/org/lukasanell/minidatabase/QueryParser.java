@@ -398,6 +398,9 @@ public class QueryParser {
             rows.set(i, updatedRows.get(i));
         }
 
+        // rows were replaced in place, which the table can't see
+        table.rebuildIndexes();
+
         String message = String.format("%d row(s) updated", updatedCount);
 
         return new QueryResult(new ArrayList<>(), message);
