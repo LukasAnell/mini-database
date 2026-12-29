@@ -1,7 +1,9 @@
 package org.lukasanell.minidatabase;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -20,6 +22,10 @@ import java.util.regex.Pattern;
  * - UPDATE column1 SET value1 WHERE column2 = value2
  * - CREATE INDEX ON column1 USING HASH (or TREE)
  * - DROP INDEX ON column1
+ *
+ * With a Database, queries name their table (INSERT INTO t, DELETE FROM t, UPDATE t SET ...), index queries use table.column,
+ * and SELECT can join two tables:
+ * - SELECT a.col1, b.col2 FROM a JOIN b ON a.col3 = b.col4 WHERE a.col1 > 5
  *
  * Example usage:
  * {@snippet :
@@ -71,6 +77,273 @@ public class QueryParser {
                     "Unrecognized query type: " + query
                 );
         }
+    }
+
+    /**
+     * Parse the query string and execute it on the Table it names, looked up in the given Database.
+     * Supports everything execute(String, Table) does, plus SELECT ... FROM a JOIN b ON a.col = b.col.
+     * In this form index queries name the column as table.column (CREATE INDEX ON students.gpa USING TREE).
+     *
+     * @param query The SQL-like query string to be executed
+     * @param database The Database whose tables the query refers to
+     * @return a QueryResult object containing the resulting rows and a message about the query execution
+     */
+    public QueryResult execute(String query, Database database) {
+        String trimmed = query.trim();
+        String queryUpper = trimmed.toUpperCase();
+
+        switch (trimmed.split("\\s+")[0].toUpperCase()) {
+            case "SELECT":
+                if (indexOfKeyword(queryUpper, "JOIN") != -1) {
+                    return caseSelectJoin(trimmed, database);
+                }
+
+                return caseSelect(
+                    trimmed,
+                    database.getTable(tableNameAfter(trimmed, "FROM"))
+                );
+            case "INSERT":
+                return caseInsert(
+                    trimmed,
+                    database.getTable(tableNameAfter(trimmed, "INTO"))
+                );
+            case "DELETE":
+                return caseDelete(
+                    trimmed,
+                    database.getTable(tableNameAfter(trimmed, "FROM"))
+                );
+            case "UPDATE":
+                return caseUpdate(
+                    trimmed,
+                    database.getTable(tableNameAfter(trimmed, "UPDATE"))
+                );
+            case "CREATE":
+            case "DROP":
+                return executeIndexQuery(trimmed, database);
+            default:
+                throw new IllegalArgumentException(
+                    "Unrecognized query type: " + query
+                );
+        }
+    }
+
+    /**
+     * Run CREATE INDEX / DROP INDEX when the column is written as table.column, by finding the table
+     * and handing the query on with the plain column name.
+     */
+    private QueryResult executeIndexQuery(String query, Database database) {
+        Matcher matcher = Pattern.compile(
+            "^(CREATE|DROP)\\s+INDEX\\s+ON\\s+([^\\s.]+)\\.(\\S+)(.*)$",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL
+        ).matcher(query);
+
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException(
+                "Malformed index query, expected 'CREATE INDEX ON table.column USING HASH|TREE' or 'DROP INDEX ON table.column': " +
+                    query
+            );
+        }
+
+        Table table = database.getTable(matcher.group(2));
+        String plainQuery =
+            matcher.group(1) +
+            " INDEX ON " +
+            matcher.group(3) +
+            matcher.group(4);
+
+        if (matcher.group(1).equalsIgnoreCase("CREATE")) {
+            return caseCreateIndex(plainQuery, table);
+        }
+
+        return caseDropIndex(plainQuery, table);
+    }
+
+    /**
+     * Get the word that follows a whole-word keyword (the table name in "FROM students WHERE ...").
+     */
+    private String tableNameAfter(String query, String keyword) {
+        int at = indexOfKeyword(query.toUpperCase(), keyword);
+
+        if (at != -1) {
+            String[] words = query
+                .substring(at + keyword.length())
+                .trim()
+                .split("\\s+");
+
+            if (!words[0].isEmpty()) {
+                return words[0];
+            }
+        }
+
+        throw new IllegalArgumentException(
+            "Query is missing a table name after " + keyword + ": " + query
+        );
+    }
+
+    /**
+     * Handle SELECT queries that JOIN two tables:
+     * SELECT columns FROM a JOIN b ON a.col = b.col [WHERE condition].
+     * The tables are joined into a temporary Table whose columns are named table.column,
+     * then the SELECT runs on that, so columns and WHERE conditions must be written as table.column.
+     * Only inner joins on one equality are supported.
+     *
+     * @param query The full SELECT ... JOIN query string to be executed
+     * @param database The Database holding both tables
+     * @return a QueryResult object
+     */
+    private QueryResult caseSelectJoin(String query, Database database) {
+        Matcher matcher = Pattern.compile(
+            "^SELECT\\s+(.+?)\\s+FROM\\s+(\\S+)\\s+JOIN\\s+(\\S+)\\s+ON\\s+([^\\s=]+)\\s*=\\s*([^\\s=]+)(?:\\s+WHERE\\s+(.+))?$",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL
+        ).matcher(query);
+
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException(
+                "Malformed JOIN, expected 'SELECT columns FROM a JOIN b ON a.col = b.col [WHERE ...]': " +
+                    query
+            );
+        }
+
+        String leftName = matcher.group(2);
+        String rightName = matcher.group(3);
+        if (leftName.equals(rightName)) {
+            throw new IllegalArgumentException(
+                "Joining a table to itself is not supported: " + leftName
+            );
+        }
+
+        Table left = database.getTable(leftName);
+        Table right = database.getTable(rightName);
+
+        // work out which side of the ON equality belongs to which table (either order is fine)
+        String[] first = splitQualified(matcher.group(4));
+        String[] second = splitQualified(matcher.group(5));
+        String[] leftRef;
+        String[] rightRef;
+        if (first[0].equals(leftName) && second[0].equals(rightName)) {
+            leftRef = first;
+            rightRef = second;
+        } else if (first[0].equals(rightName) && second[0].equals(leftName)) {
+            leftRef = second;
+            rightRef = first;
+        } else {
+            throw new IllegalArgumentException(
+                "ON must compare one column of " +
+                    leftName +
+                    " with one column of " +
+                    rightName
+            );
+        }
+
+        int leftColumn = columnPosition(left, leftRef[1]);
+        int rightColumn = columnPosition(right, rightRef[1]);
+        DataType joinType = left.getColumns().get(leftColumn).getType();
+        if (joinType != right.getColumns().get(rightColumn).getType()) {
+            throw new IllegalArgumentException(
+                "ON columns have different types: " +
+                    matcher.group(4) +
+                    " and " +
+                    matcher.group(5)
+            );
+        }
+
+        // the joined table's columns: every column of left, then every column of right
+        List<Column> joinedColumns = new ArrayList<>();
+        for (Column column : left.getColumns()) {
+            joinedColumns.add(
+                new Column(leftName + "." + column.getName(), column.getType())
+            );
+        }
+        for (Column column : right.getColumns()) {
+            joinedColumns.add(
+                new Column(rightName + "." + column.getName(), column.getType())
+            );
+        }
+
+        // every requested column has to exist, otherwise a typo (or a missing table name) would just vanish
+        String columnListStr = matcher.group(1).trim();
+        if (!columnListStr.equals("*")) {
+            for (String requested : columnListStr.split(", ")) {
+                boolean found = false;
+                for (Column column : joinedColumns) {
+                    found = found || column.getName().equals(requested.trim());
+                }
+
+                if (!found) {
+                    throw new IllegalArgumentException(
+                        "Column not found: " +
+                            requested.trim() +
+                            " (in a JOIN, write table.column)"
+                    );
+                }
+            }
+        }
+
+        // hash join: bucket the right table's rows by join value, then look up each left row
+        Map<Object, List<Row>> rightByKey = new HashMap<>();
+        for (Row row : right.getRows()) {
+            rightByKey
+                .computeIfAbsent(
+                    Table.indexKey(row.getValue(rightColumn), joinType),
+                    k -> new ArrayList<>()
+                )
+                .add(row);
+        }
+
+        Table joined = new Table(leftName + " JOIN " + rightName, joinedColumns);
+        for (Row leftRow : left.getRows()) {
+            Object key = Table.indexKey(leftRow.getValue(leftColumn), joinType);
+
+            for (Row rightRow : rightByKey.getOrDefault(key, List.of())) {
+                List<Object> values = new ArrayList<>(leftRow.getValues());
+                values.addAll(rightRow.getValues());
+                joined.addRow(new Row(values));
+            }
+        }
+
+        // run an ordinary SELECT on the joined table
+        String where = matcher.group(6);
+        return caseSelect(
+            "SELECT " +
+                columnListStr +
+                " FROM " +
+                joined.getName() +
+                (where == null ? "" : " WHERE " + where),
+            joined
+        );
+    }
+
+    /**
+     * Split "table.column" into its two parts.
+     */
+    private String[] splitQualified(String reference) {
+        int dot = reference.indexOf('.');
+
+        if (dot <= 0 || dot == reference.length() - 1) {
+            throw new IllegalArgumentException(
+                "Expected table.column but got: " + reference
+            );
+        }
+
+        return new String[] {
+            reference.substring(0, dot),
+            reference.substring(dot + 1),
+        };
+    }
+
+    /**
+     * Find the position of a named column in a table, or throw if it has no such column.
+     */
+    private int columnPosition(Table table, String columnName) {
+        for (int i = 0; i < table.getColumns().size(); i++) {
+            if (table.getColumns().get(i).getName().equals(columnName)) {
+                return i;
+            }
+        }
+
+        throw new IllegalArgumentException(
+            "Column not found: " + table.getName() + "." + columnName
+        );
     }
 
     /**
@@ -130,7 +403,11 @@ public class QueryParser {
             "%d row(s) selected",
             collectedRows.size()
         );
-        return new QueryResult(collectedRows, message);
+        return new QueryResult(
+            collectedRows,
+            message,
+            getRequestedColumnNames(columnList, table.getColumns())
+        );
     }
 
     /**
@@ -722,6 +999,38 @@ public class QueryParser {
         List<Column> columns
     ) {
         return whereClause.test(row, columns);
+    }
+
+    /**
+     * Get the names of the columns getRequestedColumns would return values for, in the same order.
+     *
+     * @param requestedColumns The requested column names, or just "*" for all of them
+     * @param columns The Table's column definitions
+     * @return the matching column names
+     */
+    private List<String> getRequestedColumnNames(
+        String[] requestedColumns,
+        List<Column> columns
+    ) {
+        List<String> names = new ArrayList<>();
+
+        if (requestedColumns.length == 1 && requestedColumns[0].equals("*")) {
+            for (Column column : columns) {
+                names.add(column.getName());
+            }
+
+            return names;
+        }
+
+        for (String requestedColumn : requestedColumns) {
+            for (Column column : columns) {
+                if (requestedColumn.trim().equals(column.getName())) {
+                    names.add(column.getName());
+                }
+            }
+        }
+
+        return names;
     }
 
     /**

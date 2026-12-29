@@ -42,6 +42,7 @@ Javadoc is available at [lukasanell.github.io/mini-database](https://lukasanell.
 │   │   │               ├── Condition.java
 │   │   │               ├── CsvStorage.java
 │   │   │               ├── DataType.java
+│   │   │               ├── Database.java
 │   │   │               ├── HashIndex.java
 │   │   │               ├── Main.java
 │   │   │               ├── NotCondition.java
@@ -113,7 +114,7 @@ mvn compile
 ```bash
 mvn exec:java -Dexec.mainClass="org.lukasanell.minidatabase.Main"
 ```
-This starts a prompt where you can type queries directly (`SELECT`, `INSERT`, `DELETE`, `UPDATE`, `CREATE INDEX`, `DROP INDEX`) against a single in-memory table. Type `exit` or `quit` to end the session. The table starts empty, so `INSERT` some rows first. Malformed queries print an error and don't end the session. The demo table is hardcoded in `Main.java` and doesn't support `LOAD`/`SAVE` or transactions yet.
+This starts a prompt where you can type queries directly (`SELECT`, `INSERT`, `DELETE`, `UPDATE`, `CREATE INDEX`, `DROP INDEX`) against an in-memory `Database` with two empty tables, `students (id, name, gpa)` and `enrollments (student_id, course)`; queries must name one of them. Type `exit` or `quit` to end the session. The tables start empty, so `INSERT` some rows first. Malformed queries print an error and don't end the session. The demo tables are hardcoded in `Main.java` and doesn't support `LOAD`/`SAVE` or transactions yet.
 
 **Run tests:**
 ```bash
@@ -141,6 +142,13 @@ SELECT * FROM tableName WHERE column1 = value1 AND (column2 = value2 OR column3 
 
 `AND` and `OR` chains can be any length (`a = 1 AND b = 2 AND c = 3`), and `NOT` can prefix a single condition or a parenthesised group (`NOT a = 1 AND b = 2`, `NOT (a = 1 OR b = 2)`). `AND` and `OR` can be mixed: `NOT` binds tightest, then `AND`, then `OR`, so `a = 1 OR b = 2 AND c = 3` means `a = 1 OR (b = 2 AND c = 3)`. Use parentheses to change the grouping. Unbalanced parentheses or a dangling operator throw an `IllegalArgumentException`.
 
+### JOIN
+```sql
+SELECT * FROM a JOIN b ON a.col = b.col
+SELECT a.col1, b.col2 FROM a JOIN b ON a.col = b.col WHERE b.col2 = value
+```
+Needs a `Database` (`parser.execute(query, database)`), which holds tables by name. Only an inner join of two different tables on one equality is supported; the two `ON` columns must have the same type. Write columns as `table.column` in the column list and in `WHERE`. Result rows are in the left table's order. With a `Database`, `CREATE INDEX` / `DROP INDEX` name the column as `table.column` (`CREATE INDEX ON students.gpa USING TREE`).
+
 ### INSERT
 ```sql
 INSERT INTO tableName VALUES val1, val2, val3
@@ -166,7 +174,7 @@ A column has one index; creating another replaces it. Index definitions are save
 UPDATE tableName SET column = value
 UPDATE tableName SET column = value WHERE column2 = value2
 ```
-(Note: Right now, the table name in the query isn't validated against the target `Table` object. The query is always executed against whichever `Table` is passed to `execute()`.)
+(Note: Right now, the table name in the query isn't validated against the target `Table` object. The query is always executed against whichever `Table` is passed to `execute(query, table)`. With `execute(query, database)` the table is looked up by name.)
 
 **Notes:**
 - Keywords are case-insensitive, but values are case-sensitive
@@ -203,8 +211,8 @@ I thought a CSV would be the best for this because it's a simple plaintext repre
 - Values in queries and in CSV files cannot contain commas
 - Only index *definitions* are saved (to `<file>.csv.idx`, one `column:TYPE` line each); the indexes themselves are rebuilt from the rows on load. Editing the CSV by hand is fine, but removing a column that an index file names makes `loadTable` throw an `IOException`
 - No support for `NULL` values
-- The REPL only supports a single in-memory table, seeded empty — there's no `LOAD`/`SAVE` or multi-table support yet
-- The REPL doesn't print a column header for projected `SELECT`s (e.g. `SELECT id, name`), since `Row` doesn't carry its own column names — only full-width results (`SELECT *`, or `INSERT`/`DELETE`/`UPDATE`) get a header
+- The REPL's tables are hardcoded and start empty — there's no `LOAD`/`SAVE` yet
+- `JOIN` supports only an inner join of two different tables on one `=`; columns and `WHERE` conditions in a join must be written `table.column`
 
 ---
 

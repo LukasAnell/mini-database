@@ -6,7 +6,7 @@ import java.util.Scanner;
 
 /**
  * Entry point for the mini-database interactive REPL.
- * Reads SQL-like queries from stdin, executes them against an in-memory Table via QueryParser, and prints the results.
+ * Reads SQL-like queries from stdin, executes them against an in-memory Database (two demo tables) via QueryParser, and prints the results.
  *
  * Type "exit" or "quit" to end the session.
  *
@@ -17,16 +17,7 @@ import java.util.Scanner;
 public class Main {
 
     private static Scanner scanner = new Scanner(System.in);
-    private static Table table = new Table(
-        "students",
-        new ArrayList<>(
-            List.of(
-                new Column("id", DataType.INTEGER),
-                new Column("name", DataType.STRING),
-                new Column("gpa", DataType.DOUBLE)
-            )
-        )
-    );
+    private static Database database = new Database();
     private static QueryParser parser = new QueryParser();
 
     /**
@@ -35,6 +26,30 @@ public class Main {
      * @param args Command-line arguments (not used)
      */
     public static void main(String[] args) {
+        database.addTable(
+            new Table(
+                "students",
+                new ArrayList<>(
+                    List.of(
+                        new Column("id", DataType.INTEGER),
+                        new Column("name", DataType.STRING),
+                        new Column("gpa", DataType.DOUBLE)
+                    )
+                )
+            )
+        );
+        database.addTable(
+            new Table(
+                "enrollments",
+                new ArrayList<>(
+                    List.of(
+                        new Column("student_id", DataType.INTEGER),
+                        new Column("course", DataType.STRING)
+                    )
+                )
+            )
+        );
+
         while (true) {
             System.out.print("> ");
             String input = scanner.nextLine();
@@ -54,7 +69,7 @@ public class Main {
 
             try {
                 // Parse the input and execute the query
-                QueryResult result = parser.execute(input, table);
+                QueryResult result = parser.execute(input, database);
 
                 printResult(result);
             } catch (Exception e) {
@@ -77,18 +92,8 @@ public class Main {
         List<Row> rows = result.getRows();
 
         if (rows != null && !rows.isEmpty()) {
-            if (rows.get(0).size() == table.getColumns().size()) {
-                StringBuilder header = new StringBuilder();
-
-                for (int i = 0; i < table.getColumns().size(); i++) {
-                    header.append(table.getColumns().get(i).getName());
-
-                    if (i < table.getColumns().size() - 1) {
-                        header.append(", ");
-                    }
-                }
-
-                System.out.println(header);
+            if (result.getColumnNames() != null) {
+                System.out.println(String.join(", ", result.getColumnNames()));
             }
 
             for (Row row : rows) {

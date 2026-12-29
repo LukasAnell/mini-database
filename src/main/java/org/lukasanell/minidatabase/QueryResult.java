@@ -30,6 +30,7 @@ public class QueryResult {
 
     private List<Row> rows;
     private String message;
+    private List<String> columnNames;
 
     /**
      * Create a QueryResult with the given list of rows and message
@@ -40,6 +41,22 @@ public class QueryResult {
     public QueryResult(List<Row> rows, String message) {
         this.rows = rows;
         this.message = message;
+    }
+
+    /**
+     * Create a QueryResult that also names the columns of its rows (used by SELECT)
+     *
+     * @param rows The list of rows that match the query criteria
+     * @param message A message indicating the status of the query execution
+     * @param columnNames The name of each value in the rows, in order
+     */
+    public QueryResult(
+        List<Row> rows,
+        String message,
+        List<String> columnNames
+    ) {
+        this(rows, message);
+        this.columnNames = columnNames;
     }
 
     /**
@@ -58,5 +75,14 @@ public class QueryResult {
      */
     public String getMessage() {
         return message;
+    }
+
+    /**
+     * Get the names of the columns in the rows, for results that have them
+     *
+     * @return the column names, or null if this result doesn't describe its columns (e.g. INSERT, DELETE)
+     */
+    public List<String> getColumnNames() {
+        return columnNames;
     }
 }
