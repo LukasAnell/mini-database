@@ -5,8 +5,11 @@ import java.io.BufferedWriter;
 import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * A helper class that helps use CSV files as a persistent storage format for tables
@@ -49,6 +52,8 @@ public class CsvStorage {
      * The first line of the CSV file should contain the column headers, in the format "name:type" (e.g. "id:INTEGER,name:STRING,price:DOUBLE").
      * The subsequent lines should contain the row data, with values separated by commas (e.g. "1,Widget,9.99").
      *
+     * If the table has indexes, their definitions are also saved to an index file next to the CSV (see {@link #indexFilePath(String)}).
+     *
      * @param table The table object to be saved
      * @param filePath The path to the CSV file where the table should be saved
      * @throws IOException if there is an error writing to the file
@@ -83,10 +88,89 @@ public class CsvStorage {
                 writer.newLine();
             }
         }
+
+        saveIndexDefinitions(table, filePath);
+    }
+
+    /**
+     * Get the path of the index file that goes with a CSV file: the CSV path plus ".idx" (e.g. "products.csv.idx").
+     *
+     * @param filePath The path to the CSV file
+     * @return the path of the matching index file
+     */
+    public static String indexFilePath(String filePath) {
+        return filePath + ".idx";
+    }
+
+    /**
+     * Write which columns of a table are indexed to the index file next to the CSV.
+     * Each line is "column:TYPE" (e.g. "id:HASH"). Only the definitions are stored; the indexes themselves are
+     * rebuilt from the rows on load. If the table has no indexes, any old index file is deleted so removed
+     * indexes don't come back.
+     *
+     * @param table The table whose index definitions should be saved
+     * @param filePath The path to the CSV file (not the index file)
+     * @throws IOException if there is an error writing or deleting the index file
+     */
+    private static void saveIndexDefinitions(Table table, String filePath)
+        throws IOException {
+        Path indexPath = Path.of(indexFilePath(filePath));
+        Map<String, IndexType> definitions = table.getIndexDefinitions();
+
+        if (definitions.isEmpty()) {
+            Files.deleteIfExists(indexPath);
+            return;
+        }
+
+        try (
+            BufferedWriter writer = new BufferedWriter(
+                new FileWriter(indexPath.toString())
+            )
+        ) {
+            for (Map.Entry<String, IndexType> entry : definitions.entrySet()) {
+                writer.write(entry.getKey() + ":" + entry.getValue());
+                writer.newLine();
+            }
+        }
+    }
+
+    /**
+     * Recreate a table's indexes from the index file next to its CSV, if there is one.
+     * A missing index file just means the table has no indexes.
+     *
+     * @param table The freshly loaded table to add the indexes to
+     * @param filePath The path to the CSV file (not the index file)
+     * @throws IOException if the index file can't be read or is malformed (bad line, unknown type or unknown column)
+     */
+    private static void loadIndexDefinitions(Table table, String filePath)
+        throws IOException {
+        Path indexPath = Path.of(indexFilePath(filePath));
+
+        if (!Files.exists(indexPath)) {
+            return;
+        }
+
+        for (String line : Files.readAllLines(indexPath)) {
+            if (line.isBlank()) {
+                continue;
+            }
+
+            String[] sep = line.split(":");
+            if (sep.length != 2) {
+                throw new IOException("Malformed index line: " + line);
+            }
+
+            try {
+                table.createIndex(sep[0], IndexType.valueOf(sep[1]));
+            } catch (IllegalArgumentException e) {
+                throw new IOException("Invalid index line: " + line, e);
+            }
+        }
     }
 
     /**
      * Load a table from a CSV file into memory as a Table object.
+     * If an index file exists next to the CSV (see {@link #indexFilePath(String)}), the indexes it lists are rebuilt on the loaded table.
      *
      * @param tableName The name to give the loaded table (this is not stored in the CSV file)
      * @param filePath The path to the CSV file that the table will be loaded from
@@ -144,6 +228,8 @@ public class CsvStorage {
                 // make a Row object out of values, then add to table
                 table.addRow(new Row(values));
             }
+
+            loadIndexDefinitions(table, filePath);
 
             return table;
         } catch (TypeMismatchException e) {

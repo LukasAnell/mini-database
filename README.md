@@ -178,7 +178,7 @@ UPDATE tableName SET column = value WHERE column2 = value2
 Initially, I had logic to store inverse queries as Strings or some other operation that would reverse the given operation. However, my implementation was way too complex (in my opinion), so the current implementation simply captures a snapshot of the table's row list before a given change as a `Runnable` lambda. When a rollback is called, they're replayed in reverse order. I think this simpler, but much more memory intensive implementation is much easier for now and doesn't rely on the query parser.
 
 **Two index types for quick access** \
-`HashIndex` uses a `HashMap`, so it should ideally be used for exact-match lookups in O(1) average time. `TreeIndex` uses a `TreeMap` with a `Comparable` based comparator, which keeps key entries in it sorted. Using TreeMap as an index type allows for range queries on the data with `subMap`. Both index types are built eagerly at construction time. A `Table` can own indexes via `createIndex(column, IndexType.HASH | IndexType.TREE)` (one per column) and keeps them in sync on `INSERT`, `DELETE`, `UPDATE` and rollback; fetch them with `getHashIndex(column)` / `getTreeIndex(column)`. `WHERE` queries don't use them yet. After editing the list returned by `getRows()` directly, call `rebuildIndexes()`.
+`HashIndex` uses a `HashMap`, so it should ideally be used for exact-match lookups in O(1) average time. `TreeIndex` uses a `TreeMap` with a `Comparable` based comparator, which keeps key entries in it sorted. Using TreeMap as an index type allows for range queries on the data with `subMap`. Both index types are built eagerly at construction time. A `Table` can own indexes via `createIndex(column, IndexType.HASH | IndexType.TREE)` (one per column) and keeps them in sync on `INSERT`, `DELETE`, `UPDATE` and rollback; fetch them with `getHashIndex(column)` / `getTreeIndex(column)`. `WHERE` queries don't use them yet. After editing the list returned by `getRows()` directly, call `rebuildIndexes()`. `CsvStorage.saveTable` writes the index definitions to a `.idx` file next to the CSV and `loadTable` rebuilds them.
 
 **`QueryParser` is stateless** \
 `QueryParser` doesn't retain any data about a Table or its data. Its `execute` method takes in both the query string and the target table as arguments, which means it's safe to reuse a single Parser object across multiple tables and transactions.
@@ -192,7 +192,7 @@ I thought a CSV would be the best for this because it's a simple plaintext repre
 
 - `WHERE` clauses support `AND`, `OR`, `NOT` and parentheses. Precedence is `NOT`, then `AND`, then `OR`; use parentheses to override it. Values cannot contain parentheses or the standalone words `AND`/`OR`.
 - Values in queries and in CSV files cannot contain commas
-- Indexes will not be written to disk for persistence, and must be rebuilt after loading a table from a CSV
+- Only index *definitions* are saved (to `<file>.csv.idx`, one `column:TYPE` line each); the indexes themselves are rebuilt from the rows on load. Editing the CSV by hand is fine, but removing a column that an index file names makes `loadTable` throw an `IOException`
 - No support for `NULL` values
 - The REPL only supports a single in-memory table, seeded empty — there's no `LOAD`/`SAVE` or multi-table support yet
 - The REPL doesn't print a column header for projected `SELECT`s (e.g. `SELECT id, name`), since `Row` doesn't carry its own column names — only full-width results (`SELECT *`, or `INSERT`/`DELETE`/`UPDATE`) get a header
@@ -201,6 +201,5 @@ I thought a CSV would be the best for this because it's a simple plaintext repre
 
 ## (Possible) Future Updates
 
-- Persist each index type alongside the CSV files so they can survive restarts
 - Wire `LOAD`/`SAVE` (via `CsvStorage`) and `BEGIN`/`COMMIT`/`ROLLBACK` (via `Transaction`) into the REPL. Currently, the REPL only supports direct queries against a single in-memory table
 - Support multiple tables with `JOIN` queries
