@@ -18,7 +18,8 @@ import java.util.regex.Pattern;
  * - DELETE FROM tableName
  * - DELETE FROM tableName WHERE column1 = 'value'
  * - UPDATE column1 SET value1 WHERE column2 = value2
- * -
+ * - CREATE INDEX ON column1 USING HASH (or TREE)
+ * - DROP INDEX ON column1
  *
  * Example usage:
  * {@snippet :
@@ -60,6 +61,10 @@ public class QueryParser {
                 return caseDelete(query, table);
             case "UPDATE":
                 return caseUpdate(query, table);
+            case "CREATE":
+                return caseCreateIndex(query, table);
+            case "DROP":
+                return caseDropIndex(query, table);
             default:
                 // malformed query
                 throw new IllegalArgumentException(
@@ -392,6 +397,83 @@ public class QueryParser {
         String message = String.format("%d row(s) updated", updatedCount);
 
         return new QueryResult(new ArrayList<>(), message);
+    }
+
+    /**
+     * Handle CREATE INDEX queries: CREATE INDEX ON column USING HASH|TREE.
+     * A column has at most one index, so creating a second one replaces the first.
+     *
+     * @param query The full CREATE INDEX query string to be executed
+     * @param table The Table object the query is executed on
+     * @return a QueryResult object
+     */
+    private QueryResult caseCreateIndex(String query, Table table) {
+        Matcher matcher = Pattern.compile(
+            "^CREATE\\s+INDEX\\s+ON\\s+(\\S+)\\s+USING\\s+(\\S+)$",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(query.trim());
+
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException(
+                "Malformed CREATE INDEX, expected 'CREATE INDEX ON column USING HASH|TREE': " +
+                    query
+            );
+        }
+
+        String columnName = matcher.group(1);
+
+        IndexType type;
+        try {
+            type = IndexType.valueOf(matcher.group(2).toUpperCase());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(
+                "Unknown index type, expected HASH or TREE: " + matcher.group(2)
+            );
+        }
+
+        // throws "No such column" for an unknown column
+        table.createIndex(columnName, type);
+
+        return new QueryResult(
+            new ArrayList<>(),
+            String.format("%s index created on %s", type, columnName)
+        );
+    }
+
+    /**
+     * Handle DROP INDEX queries: DROP INDEX ON column.
+     *
+     * @param query The full DROP INDEX query string to be executed
+     * @param table The Table object the query is executed on
+     * @return a QueryResult object
+     */
+    private QueryResult caseDropIndex(String query, Table table) {
+        Matcher matcher = Pattern.compile(
+            "^DROP\\s+INDEX\\s+ON\\s+(\\S+)$",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(query.trim());
+
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException(
+                "Malformed DROP INDEX, expected 'DROP INDEX ON column': " +
+                    query
+            );
+        }
+
+        String columnName = matcher.group(1);
+
+        if (!table.getIndexDefinitions().containsKey(columnName)) {
+            throw new IllegalArgumentException(
+                "No index on column: " + columnName
+            );
+        }
+
+        table.dropIndex(columnName);
+
+        return new QueryResult(
+            new ArrayList<>(),
+            String.format("Index dropped on %s", columnName)
+        );
     }
 
     /**

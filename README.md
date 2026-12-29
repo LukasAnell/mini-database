@@ -18,8 +18,8 @@ Javadoc is available at [lukasanell.github.io/mini-database](https://lukasanell.
 - Typed columns (`INTEGER`, `DOUBLE`, `STRING`, `BOOLEAN`)
 - CSV saving and loading
 - SQL-like queries including: `SELECT`, `INSERT`, `DELETE`, `UPDATE`, with optional `WHERE` clauses (including `AND`/`OR`/`NOT` and parentheses)
-- Hash indexing for fast equality lookups
-- Tree indexing for sorted and range-based lookups
+- Hash indexing for fast equality lookups (`CREATE INDEX ON column USING HASH`)
+- Tree indexing for sorted and range-based lookups (`CREATE INDEX ON column USING TREE`)
 - Transactions that support commits and rollbacks
 - Type enforcement on INSERT
 - Interactive REPL for querying a table directly from the command line
@@ -113,7 +113,7 @@ mvn compile
 ```bash
 mvn exec:java -Dexec.mainClass="org.lukasanell.minidatabase.Main"
 ```
-This starts a prompt where you can type queries directly (`SELECT`, `INSERT`, `DELETE`, `UPDATE`) against a single in-memory table. Type `exit` or `quit` to end the session. The table starts empty, so `INSERT` some rows first. Malformed queries print an error and don't end the session. The demo table is hardcoded in `Main.java` and doesn't support `LOAD`/`SAVE` or transactions yet.
+This starts a prompt where you can type queries directly (`SELECT`, `INSERT`, `DELETE`, `UPDATE`, `CREATE INDEX`, `DROP INDEX`) against a single in-memory table. Type `exit` or `quit` to end the session. The table starts empty, so `INSERT` some rows first. Malformed queries print an error and don't end the session. The demo table is hardcoded in `Main.java` and doesn't support `LOAD`/`SAVE` or transactions yet.
 
 **Run tests:**
 ```bash
@@ -152,6 +152,15 @@ DELETE FROM tableName
 DELETE FROM tableName WHERE column = value
 ```
 
+### CREATE INDEX / DROP INDEX
+```sql
+CREATE INDEX ON column USING HASH
+CREATE INDEX ON column USING TREE
+DROP INDEX ON column
+```
+
+A column has one index; creating another replaces it. Index definitions are saved with the table (see below).
+
 ### UPDATE
 ```sql
 UPDATE tableName SET column = value
@@ -178,7 +187,7 @@ UPDATE tableName SET column = value WHERE column2 = value2
 Initially, I had logic to store inverse queries as Strings or some other operation that would reverse the given operation. However, my implementation was way too complex (in my opinion), so the current implementation simply captures a snapshot of the table's row list before a given change as a `Runnable` lambda. When a rollback is called, they're replayed in reverse order. I think this simpler, but much more memory intensive implementation is much easier for now and doesn't rely on the query parser.
 
 **Two index types for quick access** \
-`HashIndex` uses a `HashMap`, so it should ideally be used for exact-match lookups in O(1) average time. `TreeIndex` uses a `TreeMap` with a `Comparable` based comparator, which keeps key entries in it sorted. Using TreeMap as an index type allows for range queries on the data with `subMap`. Both index types are built eagerly at construction time. A `Table` can own indexes via `createIndex(column, IndexType.HASH | IndexType.TREE)` (one per column) and keeps them in sync on `INSERT`, `DELETE`, `UPDATE` and rollback; fetch them with `getHashIndex(column)` / `getTreeIndex(column)`. `WHERE` queries don't use them yet. After editing the list returned by `getRows()` directly, call `rebuildIndexes()`. `CsvStorage.saveTable` writes the index definitions to a `.idx` file next to the CSV and `loadTable` rebuilds them.
+`HashIndex` uses a `HashMap`, so it should ideally be used for exact-match lookups in O(1) average time. `TreeIndex` uses a `TreeMap` with a `Comparable` based comparator, which keeps key entries in it sorted. Using TreeMap as an index type allows for range queries on the data with `subMap`. Both index types are built eagerly at construction time. A `Table` can own indexes via `createIndex(column, IndexType.HASH | IndexType.TREE)` (one per column) and keeps them in sync on `INSERT`, `DELETE`, `UPDATE` and rollback; fetch them with `getHashIndex(column)` / `getTreeIndex(column)`. `SELECT ... WHERE` uses them: `=` with either type, numeric `>`/`<` with a `TreeIndex` (those rows come back in key order), and `AND` when one side is indexed; `OR` and `NOT` scan every row. `CREATE INDEX` / `DROP INDEX` queries manage them. After editing the list returned by `getRows()` directly, call `rebuildIndexes()`. `CsvStorage.saveTable` writes the index definitions to a `.idx` file next to the CSV and `loadTable` rebuilds them.
 
 **`QueryParser` is stateless** \
 `QueryParser` doesn't retain any data about a Table or its data. Its `execute` method takes in both the query string and the target table as arguments, which means it's safe to reuse a single Parser object across multiple tables and transactions.
