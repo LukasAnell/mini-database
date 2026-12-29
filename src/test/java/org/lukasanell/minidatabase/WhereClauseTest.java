@@ -136,15 +136,126 @@ public class WhereClauseTest {
         assertEquals(3, result.getRows().size());
     }
 
-    // --- Mixed AND/OR rejection ---
+    // --- Mixed AND/OR precedence (NOT > AND > OR) ---
 
     @Test
-    void testMixedAndOrThrows() {
+    void testMixedAndOrUsesAndBeforeOr() {
+        // parsed as (gpa > 3.5 AND active = true) OR id = 4 -> Alice, Dave
+        QueryResult result = parser.execute(
+            "SELECT * FROM students WHERE gpa > 3.5 AND active = true OR id = 4",
+            students
+        );
+        assertEquals(2, result.getRows().size());
+    }
+
+    @Test
+    void testOrBeforeAndUsesAndPrecedence() {
+        // parsed as id = 4 OR (gpa > 3.5 AND active = true) -> Alice, Dave
+        QueryResult result = parser.execute(
+            "SELECT * FROM students WHERE id = 4 OR gpa > 3.5 AND active = true",
+            students
+        );
+        assertEquals(2, result.getRows().size());
+    }
+
+    // --- Parentheses ---
+
+    @Test
+    void testParenthesesOverridePrecedence() {
+        // gpa > 3.5 AND (active = true OR id = 4) -> only Alice
+        QueryResult result = parser.execute(
+            "SELECT * FROM students WHERE gpa > 3.5 AND (active = true OR id = 4)",
+            students
+        );
+        assertEquals(1, result.getRows().size());
+        assertEquals("Alice", result.getRows().get(0).getValue(1));
+    }
+
+    @Test
+    void testNotAppliesToParenthesisedGroup() {
+        // NOT (active = true OR id = 3) -> only Dave
+        QueryResult result = parser.execute(
+            "SELECT * FROM students WHERE NOT (active = true OR id = 3)",
+            students
+        );
+        assertEquals(1, result.getRows().size());
+        assertEquals("Dave", result.getRows().get(0).getValue(1));
+    }
+
+    @Test
+    void testNestedParentheses() {
+        // (id = 1 OR (id = 2 AND active = true)) AND notes = honors -> only Alice
+        QueryResult result = parser.execute(
+            "SELECT * FROM students WHERE (id = 1 OR (id = 2 AND active = true)) AND notes = honors",
+            students
+        );
+        assertEquals(1, result.getRows().size());
+    }
+
+    @Test
+    void testParenthesesWithoutSpaces() {
+        QueryResult result = parser.execute(
+            "SELECT * FROM students WHERE (id = 1)OR(id = 4)",
+            students
+        );
+        assertEquals(2, result.getRows().size());
+    }
+
+    @Test
+    void testParenthesesInDelete() {
+        parser.execute(
+            "DELETE FROM students WHERE (id = 1 OR id = 2) AND active = true",
+            students
+        );
+        assertEquals(2, students.getRows().size());
+    }
+
+    @Test
+    void testParenthesesInUpdate() {
+        parser.execute(
+            "UPDATE students SET notes = reviewed WHERE (id = 1 OR id = 4) AND notes = honors",
+            students
+        );
+        assertEquals("reviewed", students.getRows().get(0).getValue(4));
+        assertEquals("probation", students.getRows().get(3).getValue(4));
+    }
+
+    // --- Malformed WHERE clauses ---
+
+    @Test
+    void testMissingClosingParenthesisThrows() {
         assertThrows(IllegalArgumentException.class, () ->
             parser.execute(
-                "SELECT * FROM students WHERE gpa > 3.5 AND active = true OR id = 4",
+                "SELECT * FROM students WHERE (id = 1 OR id = 2",
                 students
             )
+        );
+    }
+
+    @Test
+    void testExtraClosingParenthesisThrows() {
+        assertThrows(IllegalArgumentException.class, () ->
+            parser.execute(
+                "SELECT * FROM students WHERE id = 1)",
+                students
+            )
+        );
+    }
+
+    @Test
+    void testDanglingOperatorThrows() {
+        assertThrows(IllegalArgumentException.class, () ->
+            parser.execute(
+                "SELECT * FROM students WHERE id = 1 AND",
+                students
+            )
+        );
+    }
+
+    @Test
+    void testEmptyParenthesesThrow() {
+        assertThrows(IllegalArgumentException.class, () ->
+            parser.execute("SELECT * FROM students WHERE ()", students)
         );
     }
 

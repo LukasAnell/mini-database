@@ -17,7 +17,7 @@ Javadoc is available at [lukasanell.github.io/mini-database](https://lukasanell.
 
 - Typed columns (`INTEGER`, `DOUBLE`, `STRING`, `BOOLEAN`)
 - CSV saving and loading
-- SQL-like queries including: `SELECT`, `INSERT`, `DELETE`, `UPDATE`, with optional `WHERE` clauses (including `AND`/`OR`/`NOT`)
+- SQL-like queries including: `SELECT`, `INSERT`, `DELETE`, `UPDATE`, with optional `WHERE` clauses (including `AND`/`OR`/`NOT` and parentheses)
 - Hash indexing for fast equality lookups
 - Tree indexing for sorted and range-based lookups
 - Transactions that support commits and rollbacks
@@ -134,11 +134,12 @@ SELECT * FROM tableName WHERE column < value
 SELECT * FROM tableName WHERE column1 = value1 AND column2 = value2
 SELECT * FROM tableName WHERE column1 = value1 OR column2 = value2
 SELECT * FROM tableName WHERE NOT column = value
+SELECT * FROM tableName WHERE column1 = value1 AND (column2 = value2 OR column3 = value3)
 ```
 
 `WHERE` clauses also work the same way for `DELETE` and `UPDATE` (see below).
 
-`AND` and `OR` chains can be any length (`a = 1 AND b = 2 AND c = 3`), and `NOT` can prefix any individual condition in a chain (`NOT a = 1 AND b = 2`). **Mixing `AND` and `OR` in the same `WHERE` clause is currently not supported** and will throw an `IllegalArgumentException`.
+`AND` and `OR` chains can be any length (`a = 1 AND b = 2 AND c = 3`), and `NOT` can prefix a single condition or a parenthesised group (`NOT a = 1 AND b = 2`, `NOT (a = 1 OR b = 2)`). `AND` and `OR` can be mixed: `NOT` binds tightest, then `AND`, then `OR`, so `a = 1 OR b = 2 AND c = 3` means `a = 1 OR (b = 2 AND c = 3)`. Use parentheses to change the grouping. Unbalanced parentheses or a dangling operator throw an `IllegalArgumentException`.
 
 ### INSERT
 ```sql
@@ -163,7 +164,7 @@ UPDATE tableName SET column = value WHERE column2 = value2
 - `WHERE` supports `=`, `<`, `>`
     - Numeric comparisons can be used for `INTEGER` and `DOUBLE`
     - For `STRING` and `BOOLEAN`, only equality can be used
-- `WHERE` supports chaining conditions with `AND` or `OR` (not both in the same clause), and negating any single condition with `NOT`
+- `WHERE` supports chaining conditions with `AND` and `OR` (precedence `NOT` > `AND` > `OR`), grouping with parentheses, and negating with `NOT`
 - Column values must not contain commas
 
 ---
@@ -189,7 +190,7 @@ I thought a CSV would be the best for this because it's a simple plaintext repre
 
 ## Limitations
 
-- `WHERE` clauses support `AND`, `OR`, and `NOT`, but not both `AND` and `OR` in the same clause. Mixing them throws an `IllegalArgumentException`. Use one or the other per query for now.
+- `WHERE` clauses support `AND`, `OR`, `NOT` and parentheses. Precedence is `NOT`, then `AND`, then `OR`; use parentheses to override it. Values cannot contain parentheses or the standalone words `AND`/`OR`.
 - Values in queries and in CSV files cannot contain commas
 - Indexes will not be written to disk for persistence, and must be rebuilt after loading a table from a CSV
 - No support for `NULL` values
@@ -200,7 +201,6 @@ I thought a CSV would be the best for this because it's a simple plaintext repre
 
 ## (Possible) Future Updates
 
-- Support parentheses and mixed `AND`/`OR` precedence in `WHERE` clauses
 - Persist each index type alongside the CSV files so they can survive restarts
 - Wire `LOAD`/`SAVE` (via `CsvStorage`) and `BEGIN`/`COMMIT`/`ROLLBACK` (via `Transaction`) into the REPL. Currently, the REPL only supports direct queries against a single in-memory table
 - Support multiple tables with `JOIN` queries

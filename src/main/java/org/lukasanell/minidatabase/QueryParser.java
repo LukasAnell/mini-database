@@ -421,6 +421,7 @@ public class QueryParser {
 
     /**
      * Parse the WHERE clause of a query into a WhereClause object, which can be a Condition, NotCondition, or CompoundCondition.
+     * Precedence from tightest to loosest is NOT, AND, OR; parentheses override it.
      *
      * @param query The full query string containing the WHERE clause
      * @return a WhereClause object representing the parsed WHERE condition
@@ -430,46 +431,161 @@ public class QueryParser {
             .substring(indexOfKeyword(query.toUpperCase(), "WHERE") + 5)
             .trim();
 
-        String whereStrUpper = whereStr.toUpperCase();
+        List<String> tokens = tokenizeWhere(whereStr);
+        int[] pos = { 0 };
 
-        boolean hasAnd = whereStrUpper.contains(" AND ");
-        boolean hasOr = whereStrUpper.contains(" OR ");
+        WhereClause result = parseOrExpression(tokens, pos);
 
-        if (hasAnd && hasOr) {
+        if (pos[0] < tokens.size()) {
             throw new IllegalArgumentException(
-                "Cannot mix AND and OR in WHERE clause"
+                "Unexpected '" + tokens.get(pos[0]) + "' in WHERE clause"
             );
         }
 
-        if (hasAnd) {
-            String[] parts = whereStr.split("(?i)\\s+AND\\s+");
-            WhereClause condition = parseCondition(parts[0]);
+        return result;
+    }
 
-            for (int i = 1; i < parts.length; i++) {
-                condition = new CompoundCondition(
-                    condition,
-                    "AND",
-                    parseCondition(parts[i])
-                );
+    /**
+     * Split a WHERE clause into tokens: parentheses, the keywords AND / OR / NOT, and the plain comparison
+     * segments between them (e.g. "gpa > 3.5"). NOT is only treated as a keyword at the start of an operand
+     * (at the start, or right after "(", AND, OR or NOT), so it can't be mistaken for part of a value.
+     *
+     * @param whereStr The text after the WHERE keyword
+     * @return the tokens in order; keyword tokens are uppercased, comparison segments are trimmed but otherwise unchanged
+     */
+    private List<String> tokenizeWhere(String whereStr) {
+        List<String> tokens = new ArrayList<>();
+        Matcher matcher = Pattern.compile(
+            "\\(|\\)|\\bAND\\b|\\bOR\\b|\\bNOT\\b",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(whereStr);
+
+        int segmentStart = 0;
+        while (matcher.find()) {
+            String found = matcher.group().toUpperCase();
+            String pending = whereStr
+                .substring(segmentStart, matcher.start())
+                .trim();
+
+            if (found.equals("NOT")) {
+                String last = tokens.isEmpty()
+                    ? null
+                    : tokens.get(tokens.size() - 1);
+                boolean startsOperand =
+                    pending.isEmpty() &&
+                    (last == null ||
+                        last.equals("(") ||
+                        last.equals("AND") ||
+                        last.equals("OR") ||
+                        last.equals("NOT"));
+
+                if (!startsOperand) {
+                    continue; // part of a column name or value
+                }
             }
 
-            return condition;
-        } else if (hasOr) {
-            String[] parts = whereStr.split("(?i)\\s+OR\\s+");
-            WhereClause condition = parseCondition(parts[0]);
-
-            for (int i = 1; i < parts.length; i++) {
-                condition = new CompoundCondition(
-                    condition,
-                    "OR",
-                    parseCondition(parts[i])
-                );
+            if (!pending.isEmpty()) {
+                tokens.add(pending);
             }
-
-            return condition;
-        } else {
-            return parseCondition(whereStr);
+            tokens.add(found);
+            segmentStart = matcher.end();
         }
+
+        String tail = whereStr.substring(segmentStart).trim();
+        if (!tail.isEmpty()) {
+            tokens.add(tail);
+        }
+
+        return tokens;
+    }
+
+    /**
+     * Parse "a OR b OR ..." (lowest precedence). Chains are left-associative.
+     */
+    private WhereClause parseOrExpression(List<String> tokens, int[] pos) {
+        WhereClause left = parseAndExpression(tokens, pos);
+
+        while (pos[0] < tokens.size() && tokens.get(pos[0]).equals("OR")) {
+            pos[0]++;
+            left = new CompoundCondition(
+                left,
+                "OR",
+                parseAndExpression(tokens, pos)
+            );
+        }
+
+        return left;
+    }
+
+    /**
+     * Parse "a AND b AND ..." (binds tighter than OR). Chains are left-associative.
+     */
+    private WhereClause parseAndExpression(List<String> tokens, int[] pos) {
+        WhereClause left = parseNotExpression(tokens, pos);
+
+        while (pos[0] < tokens.size() && tokens.get(pos[0]).equals("AND")) {
+            pos[0]++;
+            left = new CompoundCondition(
+                left,
+                "AND",
+                parseNotExpression(tokens, pos)
+            );
+        }
+
+        return left;
+    }
+
+    /**
+     * Parse an optional NOT (binds tighter than AND) applied to a parenthesised group or a single comparison.
+     */
+    private WhereClause parseNotExpression(List<String> tokens, int[] pos) {
+        if (pos[0] < tokens.size() && tokens.get(pos[0]).equals("NOT")) {
+            pos[0]++;
+            return new NotCondition(parseNotExpression(tokens, pos));
+        }
+
+        return parsePrimaryExpression(tokens, pos);
+    }
+
+    /**
+     * Parse a parenthesised sub-expression or a single comparison such as "gpa > 3.5".
+     */
+    private WhereClause parsePrimaryExpression(List<String> tokens, int[] pos) {
+        if (pos[0] >= tokens.size()) {
+            throw new IllegalArgumentException(
+                "Incomplete WHERE clause: expected a condition"
+            );
+        }
+
+        String token = tokens.get(pos[0]);
+
+        if (token.equals("(")) {
+            pos[0]++;
+            WhereClause inner = parseOrExpression(tokens, pos);
+
+            if (pos[0] >= tokens.size() || !tokens.get(pos[0]).equals(")")) {
+                throw new IllegalArgumentException(
+                    "Missing closing parenthesis in WHERE clause"
+                );
+            }
+            pos[0]++;
+
+            return inner;
+        }
+
+        if (
+            token.equals(")") ||
+            token.equals("AND") ||
+            token.equals("OR") ||
+            token.equals("NOT")
+        ) {
+            throw new IllegalArgumentException(
+                "Unexpected '" + token + "' in WHERE clause: expected a condition"
+            );
+        }
+
+        pos[0]++;
+        return parseCondition(token);
     }
 
     /**
