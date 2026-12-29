@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
  *
  * With a Database, queries name their table (INSERT INTO t, DELETE FROM t, UPDATE t SET ...), index queries use table.column,
  * and SELECT can join two tables:
- * - SELECT a.col1, b.col2 FROM a JOIN b ON a.col3 = b.col4 WHERE a.col1 > 5
+ * - SELECT a.col1, b.col2 FROM a JOIN b ON a.col3 = b.col4 WHERE a.col1 {@literal >} 5
  *
  * Example usage:
  * {@snippet :

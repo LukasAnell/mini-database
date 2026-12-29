@@ -190,7 +190,7 @@ public class Table {
 
     /**
      * Find the Rows that satisfy a WHERE clause, using an index when one can narrow the search.
-     * A single condition on an indexed column (= with either index type, or numeric > and < with a TREE index)
+     * A single condition on an indexed column (= with either index type, or numeric {@literal >} and {@literal <} with a TREE index)
      * is answered from the index, and so is an AND when one side is. Everything else scans all rows.
      * Every candidate is re-tested against the full clause, so the result is the same as a full scan,
      * except that rows found through a TREE range come in key order instead of table order.
