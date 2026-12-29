@@ -114,7 +114,17 @@ mvn compile
 ```bash
 mvn exec:java -Dexec.mainClass="org.lukasanell.minidatabase.Main"
 ```
-This starts a prompt where you can type queries directly (`SELECT`, `INSERT`, `DELETE`, `UPDATE`, `CREATE INDEX`, `DROP INDEX`) against an in-memory `Database` with two empty tables, `students (id, name, gpa)` and `enrollments (student_id, course)`; queries must name one of them. Type `exit` or `quit` to end the session. The tables start empty, so `INSERT` some rows first. Malformed queries print an error and don't end the session. The demo tables are hardcoded in `Main.java` and doesn't support `LOAD`/`SAVE` or transactions yet.
+This starts a prompt where you can type queries directly (`SELECT`, `INSERT`, `DELETE`, `UPDATE`, `CREATE INDEX`, `DROP INDEX`) against an in-memory `Database` with two empty tables, `students (id, name, gpa)` and `enrollments (student_id, course)`; queries must name one of them. Type `exit` or `quit` to end the session. The tables start empty, so `INSERT` some rows first. Malformed queries print an error and don't end the session. The demo tables are hardcoded in `Main.java`. Besides queries, the REPL understands these commands (handled by `Session`):
+
+```
+BEGIN
+COMMIT
+ROLLBACK
+SAVE tableName path/to/file.csv
+LOAD tableName path/to/file.csv
+```
+
+`BEGIN` snapshots every table so `ROLLBACK` can restore them all; `COMMIT` keeps the changes. `SAVE` writes a table and its index definitions; `LOAD` reads a CSV into a table with that name, replacing any table that already has it. The path is everything after the table name, so it may contain spaces.
 
 **Run tests:**
 ```bash
@@ -211,7 +221,8 @@ I thought a CSV would be the best for this because it's a simple plaintext repre
 - Values in queries and in CSV files cannot contain commas
 - Only index *definitions* are saved (to `<file>.csv.idx`, one `column:TYPE` line each); the indexes themselves are rebuilt from the rows on load. Editing the CSV by hand is fine, but removing a column that an index file names makes `loadTable` throw an `IOException`
 - No support for `NULL` values
-- The REPL's tables are hardcoded and start empty — there's no `LOAD`/`SAVE` yet
+- The REPL's two starting tables are hardcoded and start empty (use `LOAD` to bring in others)
+- A REPL transaction snapshots every table at `BEGIN`; `CREATE INDEX` / `DROP INDEX` are not undone by `ROLLBACK`, and `LOAD` isn't allowed inside a transaction
 - `JOIN` supports only an inner join of two different tables on one `=`; columns and `WHERE` conditions in a join must be written `table.column`
 
 ---

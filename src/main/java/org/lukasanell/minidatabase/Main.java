@@ -6,7 +6,7 @@ import java.util.Scanner;
 
 /**
  * Entry point for the mini-database interactive REPL.
- * Reads SQL-like queries from stdin, executes them against an in-memory Database (two demo tables) via QueryParser, and prints the results.
+ * Reads SQL-like queries from stdin, runs them through a Session against an in-memory Database (two demo tables), and prints the results.
  *
  * Type "exit" or "quit" to end the session.
  *
@@ -18,7 +18,7 @@ public class Main {
 
     private static Scanner scanner = new Scanner(System.in);
     private static Database database = new Database();
-    private static QueryParser parser = new QueryParser();
+    private static Session session = new Session(database);
 
     /**
      * Main method: starts the REPL loop, reading user input, executing queries, and printing results.
@@ -69,7 +69,7 @@ public class Main {
 
             try {
                 // Parse the input and execute the query
-                QueryResult result = parser.execute(input, database);
+                QueryResult result = session.execute(input);
 
                 printResult(result);
             } catch (Exception e) {

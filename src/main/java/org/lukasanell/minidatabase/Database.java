@@ -55,6 +55,15 @@ public class Database {
     }
 
     /**
+     * Put a Table in the Database under the Table's own name, replacing any table that already has that name
+     *
+     * @param table The Table to add or replace
+     */
+    public void putTable(Table table) {
+        tables.put(table.getName(), table);
+    }
+
+    /**
      * Get a Table by name (names are case-sensitive)
      *
      * @param name The name of the Table
