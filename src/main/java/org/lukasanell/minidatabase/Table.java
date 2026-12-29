@@ -105,7 +105,11 @@ public class Table {
 
         // keep indexes in sync; done before rows.add so a failing index insert leaves the row out
         for (Map.Entry<String, IndexType> entry : indexTypes.entrySet()) {
-            Object key = row.getValue(columnIndexOf(entry.getKey()));
+            int keyColumn = columnIndexOf(entry.getKey());
+            Object key = indexKey(
+                row.getValue(keyColumn),
+                columns.get(keyColumn).getType()
+            );
 
             if (entry.getValue() == IndexType.HASH) {
                 hashIndexes.get(entry.getKey()).insert(key, row);
@@ -182,6 +186,112 @@ public class Table {
         for (Map.Entry<String, IndexType> entry : indexTypes.entrySet()) {
             buildIndex(entry.getKey(), entry.getValue());
         }
+    }
+
+    /**
+     * Find the Rows that satisfy a WHERE clause, using an index when one can narrow the search.
+     * A single condition on an indexed column (= with either index type, or numeric > and < with a TREE index)
+     * is answered from the index, and so is an AND when one side is. Everything else scans all rows.
+     * Every candidate is re-tested against the full clause, so the result is the same as a full scan,
+     * except that rows found through a TREE range come in key order instead of table order.
+     *
+     * @param where The WHERE clause to match, or null to match every row
+     * @return the matching Rows
+     */
+    public List<Row> findRows(WhereClause where) {
+        if (where == null) {
+            return new ArrayList<>(rows);
+        }
+
+        List<Row> candidates = candidateRows(where);
+        if (candidates == null) {
+            candidates = rows;
+        }
+
+        List<Row> matches = new ArrayList<>();
+        for (Row row : candidates) {
+            if (where.test(row, columns)) {
+                matches.add(row);
+            }
+        }
+
+        return matches;
+    }
+
+    /**
+     * Get a superset of the rows matching a clause from an index, or null if no index can help.
+     */
+    private List<Row> candidateRows(WhereClause where) {
+        if (where instanceof Condition condition) {
+            return indexedRows(condition);
+        }
+
+        if (
+            where instanceof CompoundCondition compound &&
+            compound.getOperator().equals("AND")
+        ) {
+            List<Row> left = candidateRows(compound.getLeft());
+            List<Row> right = candidateRows(compound.getRight());
+
+            if (left == null) {
+                return right;
+            }
+
+            if (right == null) {
+                return left;
+            }
+
+            return left.size() <= right.size() ? left : right;
+        }
+
+        // OR and NOT can't be narrowed by a single index
+        return null;
+    }
+
+    private List<Row> indexedRows(Condition condition) {
+        String columnName = condition.getColumnName();
+        IndexType indexType = indexTypes.get(columnName);
+        if (indexType == null) {
+            return null;
+        }
+
+        DataType type = columns.get(columnIndexOf(columnName)).getType();
+        Object key;
+        try {
+            key = condition.castValue(type);
+        } catch (NumberFormatException e) {
+            return null; // let the scan report it the way it always has
+        }
+
+        String operator = condition.getOperator();
+        if (operator.equals("=")) {
+            return indexType == IndexType.HASH
+                ? hashIndexes.get(columnName).lookup(key)
+                : treeIndexes.get(columnName).lookup(key);
+        }
+
+        // Condition only treats > and < as ordering for numbers; for other types they act like =
+        boolean numeric = type == DataType.INTEGER || type == DataType.DOUBLE;
+        if (!numeric || indexType != IndexType.TREE) {
+            return null;
+        }
+
+        TreeIndex tree = treeIndexes.get(columnName);
+        return operator.equals(">")
+            ? tree.lookupGreaterThan(key)
+            : tree.lookupLessThan(key);
+    }
+
+    /**
+     * Convert a column value to the form used as an index key: an Integer stored in a DOUBLE column becomes a Double,
+     * so it matches the Doubles that queries produce and compares cleanly with other keys.
+     */
+    static Object indexKey(Object value, DataType type) {
+        if (type == DataType.DOUBLE && value instanceof Integer i) {
+            return i.doubleValue();
+        }
+
+        return value;
     }
 
     private void buildIndex(String columnName, IndexType type) {

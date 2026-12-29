@@ -62,18 +62,12 @@ public class Condition implements WhereClause {
         }
 
         // get value from row at index
-        Object rowValue = row.getValue(index);
-
         DataType type = columns.get(index).getType();
-        String conditionValueStr = this.value;
+        // an Integer stored in a DOUBLE column is compared as a Double
+        Object rowValue = Table.indexKey(row.getValue(index), type);
 
         // convert value to DataType
-        Object conditionValueCasted = switch (type) {
-            case STRING -> conditionValueStr;
-            case INTEGER -> Integer.parseInt(conditionValueStr);
-            case DOUBLE -> Double.parseDouble(conditionValueStr);
-            case BOOLEAN -> Boolean.parseBoolean(conditionValueStr);
-        };
+        Object conditionValueCasted = castValue(type);
 
         // check if rowValue and conditionValueCasted can be Compared
         if (
@@ -103,6 +97,22 @@ public class Condition implements WhereClause {
 
         // compare with =
         return c1.compareTo(conditionValueCasted) == 0;
+    }
+
+    /**
+     * Convert this Condition's value text to the Java type used for a column of the given DataType
+     *
+     * @param type The DataType of the column this Condition applies to
+     * @return the value as a String, Integer, Double or Boolean
+     * @throws NumberFormatException if the value is not a valid number for an INTEGER or DOUBLE column
+     */
+    Object castValue(DataType type) {
+        return switch (type) {
+            case STRING -> value;
+            case INTEGER -> Integer.parseInt(value);
+            case DOUBLE -> Double.parseDouble(value);
+            case BOOLEAN -> Boolean.parseBoolean(value);
+        };
     }
 
     /**

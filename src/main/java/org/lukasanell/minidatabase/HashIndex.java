@@ -62,7 +62,10 @@ public class HashIndex {
 
         // build index from table's rows
         for (Row row : table.getRows()) {
-            Object key = row.getValue(columnIndex);
+            Object key = Table.indexKey(
+                row.getValue(columnIndex),
+                table.getColumns().get(columnIndex).getType()
+            );
             index.computeIfAbsent(key, k -> new ArrayList<>()).add(row);
         }
     }

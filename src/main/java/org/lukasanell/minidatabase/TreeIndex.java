@@ -72,7 +72,10 @@ public class TreeIndex {
 
         // build the index from existing rows
         for (Row row : table.getRows()) {
-            Object key = row.getValue(columnIndex);
+            Object key = Table.indexKey(
+                row.getValue(columnIndex),
+                table.getColumns().get(columnIndex).getType()
+            );
             index.computeIfAbsent(key, k -> new ArrayList<>()).add(row);
         }
     }
@@ -98,6 +101,38 @@ public class TreeIndex {
         List<Row> rows = new ArrayList<>();
 
         for (List<Row> bucket : index.subMap(low, true, high, true).values()) {
+            rows.addAll(bucket);
+        }
+
+        return rows;
+    }
+
+    /**
+     * Lookup rows whose key is strictly greater than the given key, in key order.
+     *
+     * @param key The exclusive lower bound
+     * @return a list of rows with a key greater than the given key, or an empty list if there are none
+     */
+    public List<Row> lookupGreaterThan(Object key) {
+        List<Row> rows = new ArrayList<>();
+
+        for (List<Row> bucket : index.tailMap(key, false).values()) {
+            rows.addAll(bucket);
+        }
+
+        return rows;
+    }
+
+    /**
+     * Lookup rows whose key is strictly less than the given key, in key order.
+     *
+     * @param key The exclusive upper bound
+     * @return a list of rows with a key less than the given key, or an empty list if there are none
+     */
+    public List<Row> lookupLessThan(Object key) {
+        List<Row> rows = new ArrayList<>();
+
+        for (List<Row> bucket : index.headMap(key, false).values()) {
             rows.addAll(bucket);
         }
 

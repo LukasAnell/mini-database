@@ -105,31 +105,19 @@ public class QueryParser {
             whereCondition = getWhereCondition(query);
         }
 
-        // loop through every row in table
-        List<Row> rows = table.getRows();
+        // find the matching rows (uses an index when one fits the WHERE clause)
+        List<Row> matchingRows = table.findRows(whereCondition);
 
         // list of collected rows
         List<Row> collectedRows = new ArrayList<>();
-        for (int i = 0; i < rows.size(); i++) {
-            Row row = rows.get(i);
-
-            // if there's a condition, test the row against it
-            boolean passes = true;
-            if (whereCondition != null) {
-                // test current row against condition
-                passes = testRow(row, whereCondition, table.getColumns());
-            }
-
-            // if it passes, build a new Row with the requested columns' values
-            // will also run with no condition
-            if (passes) {
-                Row collectedRow = getRequestedColumns(
-                    columnList,
-                    row,
-                    table.getColumns()
-                );
-                collectedRows.add(collectedRow);
-            }
+        for (Row row : matchingRows) {
+            // build a new Row with the requested columns' values
+            Row collectedRow = getRequestedColumns(
+                columnList,
+                row,
+                table.getColumns()
+            );
+            collectedRows.add(collectedRow);
         }
 
         // return QueryResult object
