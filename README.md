@@ -17,7 +17,7 @@ Javadoc is available at [lukasanell.github.io/mini-database](https://lukasanell.
 
 - Typed columns (`INTEGER`, `DOUBLE`, `STRING`, `BOOLEAN`)
 - CSV saving and loading
-- SQL-like queries including: `SELECT`, `INSERT`, `DELETE`, `UPDATE`, with optional `WHERE` clauses (including `AND`/`OR`/`NOT` and parentheses) and `ORDER BY`
+- SQL-like queries including: `SELECT`, `INSERT`, `DELETE`, `UPDATE`, with optional `WHERE` clauses (including `AND`/`OR`/`NOT` and parentheses), `ORDER BY` and `LIMIT`/`OFFSET`
 - A `Database` of named tables, with inner `JOIN` queries
 - Hash indexing for fast equality lookups (`CREATE INDEX ON column USING HASH`)
 - Tree indexing for sorted and range-based lookups (`CREATE INDEX ON column USING TREE`)
@@ -149,9 +149,12 @@ SELECT * FROM tableName WHERE NOT column = value
 SELECT * FROM tableName WHERE column1 = value1 AND (column2 = value2 OR column3 = value3)
 SELECT * FROM tableName ORDER BY column
 SELECT * FROM tableName WHERE column > value ORDER BY column1 DESC, column2 ASC
+SELECT * FROM tableName ORDER BY column LIMIT 10 OFFSET 20
 ```
 
 `ORDER BY` goes last, takes one or more columns, and each defaults to `ASC`. Numbers sort numerically, strings case-sensitively, and `false` before `true`; rows that tie keep their table order. You can order by a column you didn't select. In a `JOIN` query, write the columns as `table.column`.
+
+`LIMIT n [OFFSET m]` goes after `ORDER BY` (at the very end), skips the first `m` rows (default 0) and keeps at most `n`. It works on `SELECT` and `JOIN` queries and is applied after `WHERE` and `ORDER BY`; without `ORDER BY` the rows come back in table order (or index key order for an indexed range). Both numbers must be whole numbers.
 
 `WHERE` clauses also work the same way for `DELETE` and `UPDATE` (see below).
 

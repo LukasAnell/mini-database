@@ -193,8 +193,9 @@ public class QueryParser {
      * @return a QueryResult object
      */
     private QueryResult caseSelectJoin(String fullQuery, Database database) {
-        // ORDER BY is split off first so it can't be read as part of the ON or WHERE text
-        String[] orderSplit = splitOrderBy(fullQuery);
+        // LIMIT and ORDER BY are split off first so they can't be read as part of the ON or WHERE text
+        String[] limitSplit = splitLimit(fullQuery);
+        String[] orderSplit = splitOrderBy(limitSplit[0]);
         String query = orderSplit[0];
         String orderBy = orderSplit[1];
 
@@ -315,7 +316,8 @@ public class QueryParser {
                 " FROM " +
                 joined.getName() +
                 (where == null ? "" : " WHERE " + where) +
-                (orderBy == null ? "" : " ORDER BY " + orderBy),
+                (orderBy == null ? "" : " ORDER BY " + orderBy) +
+                (limitSplit[1] == null ? "" : " " + limitSplit[1]),
             joined
         );
     }
@@ -336,6 +338,65 @@ public class QueryParser {
             reference.substring(0, dot),
             reference.substring(dot + 1),
         };
+    }
+
+    /**
+     * Split a trailing "LIMIT n [OFFSET m]" clause off a query. Only a clause at the very end counts, so
+     * a value earlier in the query that contains those words is left alone. A trailing LIMIT that isn't
+     * followed by whole numbers is an error.
+     *
+     * @param query The full query string
+     * @return a two-element array: the query without its LIMIT clause, and the clause text (null if there is none)
+     */
+    private String[] splitLimit(String query) {
+        // loose match first, so "LIMIT" with a missing or bad number is reported instead of ignored
+        Matcher matcher = Pattern.compile(
+            "\\s+(LIMIT(?:\\s+\\S+)?(?:\\s+OFFSET(?:\\s+\\S+)?)?)\\s*$",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(query);
+
+        if (!matcher.find()) {
+            return new String[] { query, null };
+        }
+
+        String clause = matcher.group(1);
+        if (
+            !clause.matches("(?i)LIMIT\\s+\\d+(?:\\s+OFFSET\\s+\\d+)?")
+        ) {
+            throw new IllegalArgumentException(
+                "Malformed LIMIT, expected 'LIMIT n [OFFSET m]' with whole numbers: " +
+                    clause
+            );
+        }
+
+        return new String[] {
+            query.substring(0, matcher.start()).trim(),
+            clause,
+        };
+    }
+
+    /**
+     * Drop the first OFFSET rows and keep at most LIMIT of the rest.
+     *
+     * @param rows The rows, already sorted if the query had an ORDER BY
+     * @param clause The text produced by {@link #splitLimit}, such as "LIMIT 5 OFFSET 10"
+     * @return the selected rows (a new list)
+     * @throws IllegalArgumentException if a number is too large for an int
+     */
+    private List<Row> applyLimit(List<Row> rows, String clause) {
+        String[] words = clause.trim().split("\\s+");
+
+        try {
+            int limit = Integer.parseInt(words[1]);
+            int offset = words.length > 3 ? Integer.parseInt(words[3]) : 0;
+            int from = Math.min(offset, rows.size());
+            int to = (int) Math.min((long) from + limit, rows.size());
+            return new ArrayList<>(rows.subList(from, to));
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(
+                "LIMIT/OFFSET number is too large: " + clause
+            );
+        }
     }
 
     /**
@@ -454,15 +515,16 @@ public class QueryParser {
     }
 
     /**
-     * Handle SELECT queries, with or without WHERE and ORDER BY.
+     * Handle SELECT queries, with or without WHERE, ORDER BY and LIMIT/OFFSET.
      *
      * @param fullQuery The full SELECT query string to be executed
      * @param table The Table object the query is executed on
      * @return a QueryResult object
      */
     private QueryResult caseSelect(String fullQuery, Table table) {
-        // split off ORDER BY so it isn't read as part of the WHERE clause
-        String[] orderSplit = splitOrderBy(fullQuery);
+        // split off LIMIT, then ORDER BY, so they aren't read as part of the WHERE clause
+        String[] limitSplit = splitLimit(fullQuery);
+        String[] orderSplit = splitOrderBy(limitSplit[0]);
         String query = orderSplit[0];
         String orderBy = orderSplit[1];
 
@@ -501,6 +563,11 @@ public class QueryParser {
         // sort before picking the columns, so ORDER BY can use a column that isn't selected
         if (orderBy != null) {
             sortRows(matchingRows, orderBy, table);
+        }
+
+        // LIMIT/OFFSET apply after sorting
+        if (limitSplit[1] != null) {
+            matchingRows = applyLimit(matchingRows, limitSplit[1]);
         }
 
         // list of collected rows
