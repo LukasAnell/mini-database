@@ -7,11 +7,11 @@ import java.util.Map;
 
 /**
  * A DatabaseTransaction lets a group of queries on any of a Database's tables be undone together.
- * Creating one takes a snapshot of every table's rows; rollback puts the snapshot back (which also rebuilds the indexes),
- * and commit keeps the changes made since.
+ * Creating one takes a snapshot of every table's rows and index definitions; rollback puts the snapshot back
+ * (the indexes are rebuilt from the restored rows), and commit keeps the changes made since.
  *
  * Run the queries yourself with QueryParser.execute(query, database) between creating the transaction and ending it.
- * Index definitions are not part of the snapshot: CREATE INDEX / DROP INDEX are not undone by a rollback.
+ * CREATE INDEX / DROP INDEX are undone by a rollback too.
  *
  * Example usage:
  * {@snippet :
@@ -28,6 +28,8 @@ public class DatabaseTransaction {
 
     private Database database;
     private Map<String, List<Row>> snapshots = new LinkedHashMap<>();
+    private Map<String, Map<String, IndexType>> indexSnapshots =
+        new LinkedHashMap<>();
     private boolean isFinished = false;
 
     /**
@@ -40,6 +42,10 @@ public class DatabaseTransaction {
 
         for (Table table : database.getTables().values()) {
             snapshots.put(table.getName(), new ArrayList<>(table.getRows()));
+            indexSnapshots.put(
+                table.getName(),
+                new LinkedHashMap<>(table.getIndexDefinitions())
+            );
         }
     }
 
@@ -52,6 +58,7 @@ public class DatabaseTransaction {
         checkNotFinished();
         isFinished = true;
         snapshots.clear();
+        indexSnapshots.clear();
     }
 
     /**
@@ -64,10 +71,13 @@ public class DatabaseTransaction {
         isFinished = true;
 
         for (Map.Entry<String, List<Row>> entry : snapshots.entrySet()) {
-            database.getTable(entry.getKey()).setRows(entry.getValue());
+            Table table = database.getTable(entry.getKey());
+            table.setRows(entry.getValue());
+            restoreIndexes(table, indexSnapshots.get(entry.getKey()));
         }
 
         snapshots.clear();
+        indexSnapshots.clear();
     }
 
     /**
@@ -77,6 +87,19 @@ public class DatabaseTransaction {
      */
     public boolean isFinished() {
         return isFinished;
+    }
+
+    // drop whatever indexes the table has now and recreate the ones it had at the start
+    private void restoreIndexes(Table table, Map<String, IndexType> wanted) {
+        for (String column : new ArrayList<>(
+            table.getIndexDefinitions().keySet()
+        )) {
+            table.dropIndex(column);
+        }
+
+        for (Map.Entry<String, IndexType> index : wanted.entrySet()) {
+            table.createIndex(index.getKey(), index.getValue());
+        }
     }
 
     private void checkNotFinished() {

@@ -106,9 +106,7 @@ public class Session {
         transaction.rollback();
         transaction = null;
 
-        return message(
-            "Transaction rolled back (index definitions are not rolled back)"
-        );
+        return message("Transaction rolled back");
     }
 
     private QueryResult save(String input) {

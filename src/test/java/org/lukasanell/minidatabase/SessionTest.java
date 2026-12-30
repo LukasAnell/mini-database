@@ -90,6 +90,17 @@ public class SessionTest {
     }
 
     @Test
+    void testRollbackUndoesCreateIndex() {
+        session.execute("BEGIN");
+        session.execute("CREATE INDEX ON students.id USING HASH");
+        assertNotNull(students.getHashIndex("id"));
+
+        session.execute("ROLLBACK");
+
+        assertNull(students.getHashIndex("id"));
+    }
+
+    @Test
     void testTransactionStateErrors() {
         assertThrows(IllegalArgumentException.class, () ->
             session.execute("COMMIT")

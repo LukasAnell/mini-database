@@ -42,6 +42,64 @@ public class DatabaseTransactionTest {
     }
 
     @Test
+    void testRollbackUndoesCreateIndex() {
+        Database db = databaseWithOneRow();
+        DatabaseTransaction tx = new DatabaseTransaction(db);
+
+        new QueryParser().execute("CREATE INDEX ON t.x USING HASH", db);
+        assertNotNull(db.getTable("t").getHashIndex("x"));
+
+        tx.rollback();
+
+        assertTrue(db.getTable("t").getIndexDefinitions().isEmpty());
+        assertNull(db.getTable("t").getHashIndex("x"));
+    }
+
+    @Test
+    void testRollbackUndoesDropIndex() {
+        Database db = databaseWithOneRow();
+        db.getTable("t").createIndex("x", IndexType.TREE);
+        DatabaseTransaction tx = new DatabaseTransaction(db);
+
+        new QueryParser().execute("DROP INDEX ON t.x", db);
+        assertTrue(db.getTable("t").getIndexDefinitions().isEmpty());
+
+        tx.rollback();
+
+        assertEquals(
+            IndexType.TREE,
+            db.getTable("t").getIndexDefinitions().get("x")
+        );
+        assertEquals(1, db.getTable("t").getTreeIndex("x").lookup(1).size());
+    }
+
+    @Test
+    void testRollbackRestoresReplacedIndexType() {
+        Database db = databaseWithOneRow();
+        db.getTable("t").createIndex("x", IndexType.HASH);
+        DatabaseTransaction tx = new DatabaseTransaction(db);
+
+        new QueryParser().execute("CREATE INDEX ON t.x USING TREE", db);
+        assertNull(db.getTable("t").getHashIndex("x"));
+
+        tx.rollback();
+
+        assertNull(db.getTable("t").getTreeIndex("x"));
+        assertEquals(1, db.getTable("t").getHashIndex("x").lookup(1).size());
+    }
+
+    @Test
+    void testCommitKeepsIndexChanges() {
+        Database db = databaseWithOneRow();
+        DatabaseTransaction tx = new DatabaseTransaction(db);
+
+        new QueryParser().execute("CREATE INDEX ON t.x USING HASH", db);
+        tx.commit();
+
+        assertNotNull(db.getTable("t").getHashIndex("x"));
+    }
+
+    @Test
     void testPutTableReplaces() {
         Database db = databaseWithOneRow();
         Table replacement = new Table(
