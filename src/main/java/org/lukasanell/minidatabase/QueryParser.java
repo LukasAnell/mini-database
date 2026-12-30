@@ -1,9 +1,12 @@
 package org.lukasanell.minidatabase;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -693,24 +696,15 @@ public class QueryParser {
             whereCondition = getWhereCondition(query);
         }
 
-        // loop through every row in table
-        List<Row> rows = table.getRows();
+        // find the rows to delete (uses an index when one fits the WHERE clause);
+        // Rows are compared by identity, so rows with equal values are told apart
+        Set<Row> matching = Collections.newSetFromMap(new IdentityHashMap<>());
+        matching.addAll(table.findRows(whereCondition));
 
-        // list of collected rows
+        // keep every row that didn't match, in table order
         List<Row> collectedRows = new ArrayList<>();
-        for (int i = 0; i < rows.size(); i++) {
-            Row row = rows.get(i);
-
-            // if there's a condition, test the row against it
-            boolean passes = true;
-            if (whereCondition != null) {
-                // test current row against condition
-                passes = testRow(row, whereCondition, table.getColumns());
-            }
-
-            // if doesn't pass, add to collectedRows
-            //
-            if (!passes) {
+        for (Row row : table.getRows()) {
+            if (!matching.contains(row)) {
                 collectedRows.add(row);
             }
         }
@@ -824,15 +818,13 @@ public class QueryParser {
             }
         };
 
+        // find the rows to update (uses an index when one fits the WHERE clause)
+        Set<Row> matching = Collections.newSetFromMap(new IdentityHashMap<>());
+        matching.addAll(table.findRows(whereCondition));
+
         List<Row> updatedRows = new ArrayList<>();
         for (Row row : rows) {
-            boolean passes = true;
-
-            if (whereCondition != null) {
-                passes = testRow(row, whereCondition, table.getColumns());
-            }
-
-            if (passes) {
+            if (matching.contains(row)) {
                 // build new row with value at setColumnIndex changed to setValue
                 List<Object> newValues = new ArrayList<>(row.getValues());
                 newValues.set(setColumnIndex, setValue);
@@ -1167,22 +1159,6 @@ public class QueryParser {
         } else {
             return condition;
         }
-    }
-
-    /**
-     * Test if a given Row satisfies a given WhereClause, based on the column definitions in the table.
-     *
-     * @param row The Row to be tested against the where clause
-     * @param whereClause The WhereClause object representing the where clause to test against
-     * @param columns The list of Column objects representing the table's column definitions (used to determine data types and column indices)
-     * @return true if the Row satisfies the WhereClause, false otherwise
-     */
-    private boolean testRow(
-        Row row,
-        WhereClause whereClause,
-        List<Column> columns
-    ) {
-        return whereClause.test(row, columns);
     }
 
     /**
