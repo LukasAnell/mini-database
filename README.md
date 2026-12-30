@@ -160,6 +160,8 @@ SELECT * FROM tableName ORDER BY column LIMIT 10 OFFSET 20
 
 `AND` and `OR` chains can be any length (`a = 1 AND b = 2 AND c = 3`), and `NOT` can prefix a single condition or a parenthesised group (`NOT a = 1 AND b = 2`, `NOT (a = 1 OR b = 2)`). `AND` and `OR` can be mixed: `NOT` binds tightest, then `AND`, then `OR`, so `a = 1 OR b = 2 AND c = 3` means `a = 1 OR (b = 2 AND c = 3)`. Use parentheses to change the grouping. Unbalanced parentheses or a dangling operator throw an `IllegalArgumentException`.
 
+**Quoted values:** wrap a value in single quotes when it contains a word the parser would read as part of the query, such as `join`, `order by`, `limit`, `and`, `or`, `not`, `where`, parentheses, or `=`/`<`/`>`: `WHERE name = 'order by'`, `SET note = 'a=b'`, `INSERT INTO students VALUES 1, 'x or y', 3.5`. The quotes are not part of the value, and two quotes in a row inside a quoted value stand for one quote (`'it''s'`). Unquoted values work as before, including an ordinary apostrophe (`name = O'Brien`). Quoting does not allow commas in values: `INSERT` still splits on `, ` and CSV files have no escaping.
+
 ### JOIN
 ```sql
 SELECT * FROM a JOIN b ON a.col = b.col
@@ -225,7 +227,7 @@ I thought a CSV would be the best for this because it's a simple plaintext repre
 
 ## Limitations
 
-- `WHERE` clauses support `AND`, `OR`, `NOT` and parentheses. Precedence is `NOT`, then `AND`, then `OR`; use parentheses to override it. Values cannot contain parentheses or the standalone words `AND`/`OR`.
+- `WHERE` clauses support `AND`, `OR`, `NOT` and parentheses. Precedence is `NOT`, then `AND`, then `OR`; use parentheses to override it. An unquoted value cannot contain parentheses or the standalone words `AND`/`OR`/`NOT`, and a trailing unquoted value that reads as `ORDER BY` or `LIMIT` text, or a bare `join` in a `Database` query, is misread; wrap such values in single quotes (see *Quoted values*).
 - Values in queries and in CSV files cannot contain commas
 - Only index *definitions* are saved (to `<file>.csv.idx`, one `column:TYPE` line each); the indexes themselves are rebuilt from the rows on load. Editing the CSV by hand is fine, but removing a column that an index file names makes `loadTable` throw an `IOException`
 - No support for `NULL` values

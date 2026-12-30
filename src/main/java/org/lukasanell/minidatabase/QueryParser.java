@@ -345,7 +345,8 @@ public class QueryParser {
 
     /**
      * Split a trailing "LIMIT n [OFFSET m]" clause off a query. Only a clause at the very end counts, so
-     * a value earlier in the query that contains those words is left alone. A trailing LIMIT that isn't
+     * a value earlier in the query that contains those words is left alone (a quoted value can't be part of the clause).
+     * A trailing LIMIT that isn't
      * followed by whole numbers is an error.
      *
      * @param query The full query string
@@ -356,13 +357,13 @@ public class QueryParser {
         Matcher matcher = Pattern.compile(
             "\\s+(LIMIT(?:\\s+\\S+)?(?:\\s+OFFSET(?:\\s+\\S+)?)?)\\s*$",
             Pattern.CASE_INSENSITIVE
-        ).matcher(query);
+        ).matcher(maskQuoted(query)); // quoted values can't be part of the clause
 
         if (!matcher.find()) {
             return new String[] { query, null };
         }
 
-        String clause = matcher.group(1);
+        String clause = query.substring(matcher.start(1), matcher.end(1));
         if (
             !clause.matches("(?i)LIMIT\\s+\\d+(?:\\s+OFFSET\\s+\\d+)?")
         ) {
@@ -413,7 +414,7 @@ public class QueryParser {
         Matcher matcher = Pattern.compile(
             "\\bORDER\\s+BY\\b",
             Pattern.CASE_INSENSITIVE
-        ).matcher(query);
+        ).matcher(maskQuoted(query)); // ORDER BY inside a quoted value doesn't count
 
         int start = -1;
         int end = -1;
@@ -622,7 +623,11 @@ public class QueryParser {
         for (int i = 0; i < rowValues.length; i++) {
             DataType type = table.getColumns().get(i).getType();
 
-            String value = rowValues[i];
+            // a quoted value loses its quotes; anything else is used as written
+            String unquoted = unquote(rowValues[i].trim());
+            String value = unquoted.equals(rowValues[i].trim())
+                ? rowValues[i]
+                : unquoted;
 
             // convert value to be type
             Object convertedValue = switch (type) {
@@ -749,15 +754,21 @@ public class QueryParser {
                   .trim()
             : query.substring(indexOfKeyword(queryUpper, "SET") + 3).trim();
 
-        String[] setParts = setStr.split("=");
-        if (setParts.length != 2) {
+        // exactly one = outside quotes: a quoted value may contain more
+        String maskedSet = maskQuoted(setStr);
+        int equalsAt = maskedSet.indexOf('=');
+        if (
+            equalsAt == -1 ||
+            maskedSet.indexOf('=', equalsAt + 1) != -1 ||
+            setStr.substring(equalsAt + 1).isBlank()
+        ) {
             throw new IllegalArgumentException(
                 "Malformed SET clause, expected 'column = value': " + setStr
             );
         }
 
-        String setColumnName = setParts[0].trim();
-        String setValueStr = setParts[1].trim();
+        String setColumnName = setStr.substring(0, equalsAt).trim();
+        String setValueStr = unquote(setStr.substring(equalsAt + 1).trim());
 
         // find column index and type for setColumnName
         int setColumnIndex = -1;
@@ -930,8 +941,82 @@ public class QueryParser {
     }
 
     /**
+     * Find the quote that closes a quoted value. Two quotes in a row inside the value stand for one literal quote.
+     *
+     * @param text The text containing the value
+     * @param open The index of the opening quote
+     * @return the index of the closing quote, or -1 if the value is never closed
+     */
+    private static int closingQuote(String text, int open) {
+        for (int j = open + 1; j < text.length(); j++) {
+            if (text.charAt(j) == '\'') {
+                if (j + 1 < text.length() && text.charAt(j + 1) == '\'') {
+                    j++; // doubled quote, part of the value
+                    continue;
+                }
+
+                return j;
+            }
+        }
+
+        return -1;
+    }
+
+    /**
+     * Replace every quoted value (quotes included) with '#', keeping the text the same length, so that keywords,
+     * parentheses and operators can be searched for without finding ones inside a quoted value.
+     * A quote only opens a value when it doesn't follow a letter or digit and is closed later, so a plain
+     * apostrophe (name = O'Brien) and an unclosed quote are left alone as ordinary characters.
+     *
+     * @param text The text to mask
+     * @return the masked text, same length as text
+     */
+    private static String maskQuoted(String text) {
+        char[] chars = text.toCharArray();
+        int i = 0;
+        while (i < chars.length) {
+            if (
+                chars[i] == '\'' &&
+                (i == 0 || !Character.isLetterOrDigit(chars[i - 1]))
+            ) {
+                int close = closingQuote(text, i);
+                if (close != -1) {
+                    for (int j = i; j <= close; j++) {
+                        chars[j] = '#';
+                    }
+                    i = close + 1;
+                    continue;
+                }
+            }
+            i++;
+        }
+
+        return new String(chars);
+    }
+
+    /**
+     * Turn a value as written in a query into the value it stands for: a value wrapped in single quotes loses the
+     * quotes (and a doubled quote inside becomes one quote); anything else is returned unchanged.
+     *
+     * @param value The value text, already trimmed
+     * @return the value without its surrounding quotes
+     */
+    private static String unquote(String value) {
+        if (
+            value.length() >= 2 &&
+            value.charAt(0) == '\'' &&
+            closingQuote(value, 0) == value.length() - 1
+        ) {
+            return value.substring(1, value.length() - 1).replace("''", "'");
+        }
+
+        return value;
+    }
+
+    /**
      * Find the index of the first whole-word occurrence of a keyword in a string.
      * Regex word boundaries are used so a keyword embedded inside a longer word is not mistaken for the keyword.
+     * Text inside single quotes is skipped, so a quoted value can contain a keyword.
      *
      * @param textUpper The (uppercased) text to search
      * @param keyword The keyword to search for (also uppercased)
@@ -939,7 +1024,7 @@ public class QueryParser {
      */
     private int indexOfKeyword(String textUpper, String keyword) {
         Matcher matcher = Pattern.compile("\\b" + keyword + "\\b").matcher(
-            textUpper
+            maskQuoted(textUpper)
         );
 
         return matcher.find() ? matcher.start() : -1;
@@ -984,7 +1069,7 @@ public class QueryParser {
         Matcher matcher = Pattern.compile(
             "\\(|\\)|\\bAND\\b|\\bOR\\b|\\bNOT\\b",
             Pattern.CASE_INSENSITIVE
-        ).matcher(whereStr);
+        ).matcher(maskQuoted(whereStr)); // keywords inside a quoted value are part of the value
 
         int segmentStart = 0;
         while (matcher.find()) {
@@ -1131,13 +1216,14 @@ public class QueryParser {
             isNot = true;
         }
 
-        // check which operator there is
+        // check which operator there is (ignoring any inside a quoted value)
+        String maskedStr = maskQuoted(conditionStr);
         String operator;
-        if (conditionStr.contains("=")) {
+        if (maskedStr.contains("=")) {
             operator = "=";
-        } else if (conditionStr.contains(">")) {
+        } else if (maskedStr.contains(">")) {
             operator = ">";
-        } else if (conditionStr.contains("<")) {
+        } else if (maskedStr.contains("<")) {
             operator = "<";
         } else {
             throw new IllegalArgumentException(
@@ -1145,12 +1231,23 @@ public class QueryParser {
             );
         }
 
-        // get colName and value
-        String[] values = conditionStr.split("\\" + operator);
+        // get colName and value: split at the first operator, the value may contain more of them
+        int operatorAt = maskedStr.indexOf(operator);
+        String columnName = conditionStr.substring(0, operatorAt).strip();
+        String value = conditionStr.substring(operatorAt + 1).strip();
+        if (columnName.isEmpty() || value.isEmpty()) {
+            throw new IllegalArgumentException(
+                "Malformed condition, expected 'column " +
+                    operator +
+                    " value': " +
+                    conditionStr
+            );
+        }
+
         Condition condition = new Condition(
-            values[0].strip(),
+            columnName,
             operator,
-            values[1].strip()
+            unquote(value)
         );
 
         // if isNot, wrap the condition in a NotCondition
