@@ -16,6 +16,7 @@ import java.util.regex.Pattern;
  * Supported query formats:
  * - SELECT column1, column2 FROM tableName WHERE column3 > 5
  * - SELECT * FROM tableName
+ * - SELECT columns FROM tableName [WHERE condition] ORDER BY column1 [ASC|DESC], column2 [ASC|DESC]
  * - INSERT INTO tableName VALUES value1, value2, value3
  * - DELETE FROM tableName
  * - DELETE FROM tableName WHERE column1 = 'value'
@@ -182,7 +183,7 @@ public class QueryParser {
 
     /**
      * Handle SELECT queries that JOIN two tables:
-     * SELECT columns FROM a JOIN b ON a.col = b.col [WHERE condition].
+     * SELECT columns FROM a JOIN b ON a.col = b.col [WHERE condition] [ORDER BY table.column [ASC|DESC], ...].
      * The tables are joined into a temporary Table whose columns are named table.column,
      * then the SELECT runs on that, so columns and WHERE conditions must be written as table.column.
      * Only inner joins on one equality are supported.
@@ -191,7 +192,12 @@ public class QueryParser {
      * @param database The Database holding both tables
      * @return a QueryResult object
      */
-    private QueryResult caseSelectJoin(String query, Database database) {
+    private QueryResult caseSelectJoin(String fullQuery, Database database) {
+        // ORDER BY is split off first so it can't be read as part of the ON or WHERE text
+        String[] orderSplit = splitOrderBy(fullQuery);
+        String query = orderSplit[0];
+        String orderBy = orderSplit[1];
+
         Matcher matcher = Pattern.compile(
             "^SELECT\\s+(.+?)\\s+FROM\\s+(\\S+)\\s+JOIN\\s+(\\S+)\\s+ON\\s+([^\\s=]+)\\s*=\\s*([^\\s=]+)(?:\\s+WHERE\\s+(.+))?$",
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL
@@ -308,7 +314,8 @@ public class QueryParser {
                 columnListStr +
                 " FROM " +
                 joined.getName() +
-                (where == null ? "" : " WHERE " + where),
+                (where == null ? "" : " WHERE " + where) +
+                (orderBy == null ? "" : " ORDER BY " + orderBy),
             joined
         );
     }
@@ -332,6 +339,106 @@ public class QueryParser {
     }
 
     /**
+     * Split a trailing ORDER BY clause off a query. The last whole-word "ORDER BY" counts, so a value
+     * earlier in the query that happens to contain those words is left alone.
+     *
+     * @param query The full query string
+     * @return a two-element array: the query without its ORDER BY clause, and the text after ORDER BY (null if there is none)
+     */
+    private String[] splitOrderBy(String query) {
+        Matcher matcher = Pattern.compile(
+            "\\bORDER\\s+BY\\b",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(query);
+
+        int start = -1;
+        int end = -1;
+        while (matcher.find()) {
+            start = matcher.start();
+            end = matcher.end();
+        }
+
+        if (start == -1) {
+            return new String[] { query, null };
+        }
+
+        return new String[] {
+            query.substring(0, start).trim(),
+            query.substring(end).trim(),
+        };
+    }
+
+    /**
+     * Sort rows in place by an ORDER BY list such as "gpa DESC, name". Each column defaults to ascending.
+     * Numbers compare numerically, strings case-sensitively, and false sorts before true. The sort is stable,
+     * so rows that tie keep their current order.
+     *
+     * @param rows The rows to sort (modified in place)
+     * @param orderBy The text after ORDER BY
+     * @param table The Table whose columns the names refer to
+     * @throws IllegalArgumentException if the list is empty or malformed, or names a column the table doesn't have
+     */
+    private void sortRows(List<Row> rows, String orderBy, Table table) {
+        List<Integer> positions = new ArrayList<>();
+        List<Boolean> descending = new ArrayList<>();
+
+        for (String item : orderBy.split(",", -1)) {
+            String[] words = item.trim().split("\\s+");
+
+            if (words[0].isEmpty() || words.length > 2) {
+                throw new IllegalArgumentException(
+                    "Malformed ORDER BY, expected 'ORDER BY column [ASC|DESC], ...': " +
+                        orderBy
+                );
+            }
+
+            boolean desc = false;
+            if (words.length == 2) {
+                if (words[1].equalsIgnoreCase("DESC")) {
+                    desc = true;
+                } else if (!words[1].equalsIgnoreCase("ASC")) {
+                    throw new IllegalArgumentException(
+                        "Expected ASC or DESC after " +
+                            words[0] +
+                            " but got: " +
+                            words[1]
+                    );
+                }
+            }
+
+            positions.add(columnPosition(table, words[0]));
+            descending.add(desc);
+        }
+
+        rows.sort((a, b) -> {
+            for (int i = 0; i < positions.size(); i++) {
+                int result = compareValues(
+                    a.getValue(positions.get(i)),
+                    b.getValue(positions.get(i))
+                );
+
+                if (result != 0) {
+                    return descending.get(i) ? -result : result;
+                }
+            }
+
+            return 0;
+        });
+    }
+
+    /**
+     * Compare two values from the same column: numerically for numbers, otherwise by their natural order.
+     */
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    private int compareValues(Object a, Object b) {
+        if (a instanceof Number x && b instanceof Number y) {
+            return Double.compare(x.doubleValue(), y.doubleValue());
+        }
+
+        return ((Comparable) a).compareTo(b);
+    }
+
+    /**
      * Find the position of a named column in a table, or throw if it has no such column.
      */
     private int columnPosition(Table table, String columnName) {
@@ -347,13 +454,18 @@ public class QueryParser {
     }
 
     /**
-     * Handle SELECT queries, both with or without WHERE conditions.
+     * Handle SELECT queries, with or without WHERE and ORDER BY.
      *
-     * @param query The full SELECT query string to be executed
+     * @param fullQuery The full SELECT query string to be executed
      * @param table The Table object the query is executed on
      * @return a QueryResult object
      */
-    private QueryResult caseSelect(String query, Table table) {
+    private QueryResult caseSelect(String fullQuery, Table table) {
+        // split off ORDER BY so it isn't read as part of the WHERE clause
+        String[] orderSplit = splitOrderBy(fullQuery);
+        String query = orderSplit[0];
+        String orderBy = orderSplit[1];
+
         // save for keyword parsing
         String queryUpper = query.toUpperCase();
 
@@ -385,6 +497,11 @@ public class QueryParser {
 
         // find the matching rows (uses an index when one fits the WHERE clause)
         List<Row> matchingRows = table.findRows(whereCondition);
+
+        // sort before picking the columns, so ORDER BY can use a column that isn't selected
+        if (orderBy != null) {
+            sortRows(matchingRows, orderBy, table);
+        }
 
         // list of collected rows
         List<Row> collectedRows = new ArrayList<>();

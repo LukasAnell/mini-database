@@ -146,7 +146,11 @@ SELECT * FROM tableName WHERE column1 = value1 AND column2 = value2
 SELECT * FROM tableName WHERE column1 = value1 OR column2 = value2
 SELECT * FROM tableName WHERE NOT column = value
 SELECT * FROM tableName WHERE column1 = value1 AND (column2 = value2 OR column3 = value3)
+SELECT * FROM tableName ORDER BY column
+SELECT * FROM tableName WHERE column > value ORDER BY column1 DESC, column2 ASC
 ```
+
+`ORDER BY` goes last, takes one or more columns, and each defaults to `ASC`. Numbers sort numerically, strings case-sensitively, and `false` before `true`; rows that tie keep their table order. You can order by a column you didn't select. In a `JOIN` query, write the columns as `table.column`.
 
 `WHERE` clauses also work the same way for `DELETE` and `UPDATE` (see below).
 
