@@ -20,6 +20,9 @@ public class Main {
     private static Database database = new Database();
     private static Session session = new Session(database);
 
+    /** Not instantiated: Main only provides the static entry point. */
+    private Main() {}
+
     /**
      * Main method: starts the REPL loop, reading user input, executing queries, and printing results.
      *

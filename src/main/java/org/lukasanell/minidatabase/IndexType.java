@@ -11,6 +11,8 @@ package org.lukasanell.minidatabase;
  * @since 2026.12.29
  */
 public enum IndexType {
+    /** Hash index: fast equality lookups. */
     HASH,
+    /** Tree index: sorted keys, supports range lookups. */
     TREE,
 }
