@@ -17,12 +17,13 @@ Javadoc is available at [lukasanell.github.io/mini-database](https://lukasanell.
 
 - Typed columns (`INTEGER`, `DOUBLE`, `STRING`, `BOOLEAN`)
 - CSV saving and loading
-- SQL-like queries including: `SELECT`, `INSERT`, `DELETE`, `UPDATE`, with optional `WHERE` clauses (including `AND`/`OR`/`NOT` and parentheses)
+- SQL-like queries including: `SELECT`, `INSERT`, `DELETE`, `UPDATE`, with optional `WHERE` clauses (including `AND`/`OR`/`NOT` and parentheses) and `ORDER BY`
+- A `Database` of named tables, with inner `JOIN` queries
 - Hash indexing for fast equality lookups (`CREATE INDEX ON column USING HASH`)
 - Tree indexing for sorted and range-based lookups (`CREATE INDEX ON column USING TREE`)
 - Transactions that support commits and rollbacks
 - Type enforcement on INSERT
-- Interactive REPL for querying a table directly from the command line
+- Interactive REPL for querying tables directly from the command line, with `BEGIN`/`COMMIT`/`ROLLBACK` and `SAVE`/`LOAD`
 
 ## Project Structure
 
