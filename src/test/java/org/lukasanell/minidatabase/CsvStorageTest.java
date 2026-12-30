@@ -97,6 +97,14 @@ public class CsvStorageTest {
     }
 
     @Test
+    void testLoadEmptyFileThrowsIOException() throws IOException {
+        Files.createFile(testFile);
+        assertThrows(IOException.class, () ->
+            CsvStorage.loadTable("empty", testFile.toString())
+        );
+    }
+
+    @Test
     void testBooleanColumnSavesAndLoads() throws IOException {
         List<Column> cols = List.of(
             new Column("name", DataType.STRING),

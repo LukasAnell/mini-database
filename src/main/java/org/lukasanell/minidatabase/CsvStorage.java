@@ -175,7 +175,7 @@ public class CsvStorage {
      * @param tableName The name to give the loaded table (this is not stored in the CSV file)
      * @param filePath The path to the CSV file that the table will be loaded from
      * @return the Table object created from the CSV file
-     * @throws IOException if there is an error reading from the file
+     * @throws IOException if there is an error reading from the file, or the file is empty
      */
     public static Table loadTable(String tableName, String filePath)
         throws IOException {
@@ -188,6 +188,9 @@ public class CsvStorage {
             // read in only column headers,
             // then parse and initialize table object
             String line = reader.readLine();
+            if (line == null) {
+                throw new IOException("CSV file is empty: " + filePath);
+            }
 
             String[] columnStrings = line.split(",");
             for (String col : columnStrings) {
