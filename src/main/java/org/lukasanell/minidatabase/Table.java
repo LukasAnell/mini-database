@@ -270,9 +270,9 @@ public class Table {
                 : treeIndexes.get(columnName).lookup(key);
         }
 
-        // Condition only treats > and < as ordering for numbers; for other types they act like =
-        boolean numeric = type == DataType.INTEGER || type == DataType.DOUBLE;
-        if (!numeric || indexType != IndexType.TREE) {
+        // BOOLEAN has no ordering (Condition rejects > and <), so leave it to the scan to report that
+        boolean ordered = type != DataType.BOOLEAN;
+        if (!ordered || indexType != IndexType.TREE) {
             return null;
         }
 

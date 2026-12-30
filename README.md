@@ -193,8 +193,8 @@ UPDATE tableName SET column = value WHERE column2 = value2
 **Notes:**
 - Keywords are case-insensitive, but values are case-sensitive
 - `WHERE` supports `=`, `<`, `>`
-    - Numeric comparisons can be used for `INTEGER` and `DOUBLE`
-    - For `STRING` and `BOOLEAN`, only equality can be used
+    - `<` and `>` can be used for `INTEGER` and `DOUBLE` (numeric order) and `STRING` (alphabetical, case-sensitive)
+    - For `BOOLEAN`, only `=` can be used; `<` and `>` give an error
 - `WHERE` supports chaining conditions with `AND` and `OR` (precedence `NOT` > `AND` > `OR`), grouping with parentheses, and negating with `NOT`
 - Column values must not contain commas
 
@@ -209,7 +209,7 @@ UPDATE tableName SET column = value WHERE column2 = value2
 Initially, I had logic to store inverse queries as Strings or some other operation that would reverse the given operation. However, my implementation was way too complex (in my opinion), so the current implementation simply captures a snapshot of the table's row list before a given change as a `Runnable` lambda. When a rollback is called, they're replayed in reverse order. I think this simpler, but much more memory intensive implementation is much easier for now and doesn't rely on the query parser.
 
 **Two index types for quick access** \
-`HashIndex` uses a `HashMap`, so it should ideally be used for exact-match lookups in O(1) average time. `TreeIndex` uses a `TreeMap` with a `Comparable` based comparator, which keeps key entries in it sorted. Using TreeMap as an index type allows for range queries on the data with `subMap`. Both index types are built eagerly at construction time. A `Table` can own indexes via `createIndex(column, IndexType.HASH | IndexType.TREE)` (one per column) and keeps them in sync on `INSERT`, `DELETE`, `UPDATE` and rollback; fetch them with `getHashIndex(column)` / `getTreeIndex(column)`. `SELECT ... WHERE` uses them: `=` with either type, numeric `>`/`<` with a `TreeIndex` (those rows come back in key order), and `AND` when one side is indexed; `OR` and `NOT` scan every row. `CREATE INDEX` / `DROP INDEX` queries manage them. After editing the list returned by `getRows()` directly, call `rebuildIndexes()`. `CsvStorage.saveTable` writes the index definitions to a `.idx` file next to the CSV and `loadTable` rebuilds them.
+`HashIndex` uses a `HashMap`, so it should ideally be used for exact-match lookups in O(1) average time. `TreeIndex` uses a `TreeMap` with a `Comparable` based comparator, which keeps key entries in it sorted. Using TreeMap as an index type allows for range queries on the data with `subMap`. Both index types are built eagerly at construction time. A `Table` can own indexes via `createIndex(column, IndexType.HASH | IndexType.TREE)` (one per column) and keeps them in sync on `INSERT`, `DELETE`, `UPDATE` and rollback; fetch them with `getHashIndex(column)` / `getTreeIndex(column)`. `SELECT ... WHERE` uses them: `=` with either type, `>`/`<` on numbers and strings with a `TreeIndex` (those rows come back in key order), and `AND` when one side is indexed; `OR` and `NOT` scan every row. `CREATE INDEX` / `DROP INDEX` queries manage them. After editing the list returned by `getRows()` directly, call `rebuildIndexes()`. `CsvStorage.saveTable` writes the index definitions to a `.idx` file next to the CSV and `loadTable` rebuilds them.
 
 **`QueryParser` is stateless** \
 `QueryParser` doesn't retain any data about a Table or its data. Its `execute` method takes in both the query string and the target table as arguments, which means it's safe to reuse a single Parser object across multiple tables and transactions.

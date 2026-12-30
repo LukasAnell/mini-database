@@ -84,19 +84,29 @@ public class Condition implements WhereClause {
         Comparable<Object> c1 = (Comparable<Object>) rowValue;
 
         // compare using =, >, <
-        // (for STRING and BOOLEAN, only use =)
-        if (type == DataType.INTEGER || type == DataType.DOUBLE) {
-            // compare with >, <
-            switch (this.operator) {
-                case ">":
-                    return c1.compareTo(conditionValueCasted) > 0;
-                case "<":
-                    return c1.compareTo(conditionValueCasted) < 0;
-            }
+        // (STRING compares alphabetically and is case-sensitive; BOOLEAN has no ordering, so only = works)
+        if (type == DataType.BOOLEAN && isOrderingOperator()) {
+            throw new IllegalArgumentException(
+                "Operator " +
+                this.operator +
+                " is not supported on BOOLEAN column: " +
+                this.columnName
+            );
+        }
+
+        switch (this.operator) {
+            case ">":
+                return c1.compareTo(conditionValueCasted) > 0;
+            case "<":
+                return c1.compareTo(conditionValueCasted) < 0;
         }
 
         // compare with =
         return c1.compareTo(conditionValueCasted) == 0;
+    }
+
+    private boolean isOrderingOperator() {
+        return this.operator.equals(">") || this.operator.equals("<");
     }
 
     /**
